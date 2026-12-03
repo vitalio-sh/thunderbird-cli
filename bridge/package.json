@@ -18,7 +18,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "keywords": [
     "mcp",
