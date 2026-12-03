@@ -39,6 +39,9 @@ const server = createServer(async (req, res) => {
   if (req.url === "/messages/7/attachment") return reply({ name: "x", size: 5, data: Buffer.from("hello").toString("base64") });
   if (req.url === "/messages/7/full") return reply({ id: 7, parts: { text: "t".repeat(50), html: "h".repeat(50) } });
   if (req.url === "/messages/7/raw") return reply({ raw: "r".repeat(50) });
+  // Default reads from an older add-on still carry the HTML (#53).
+  if (req.url === "/messages/8") return reply({ id: 8, parts: { text: "Plain", html: "<p>Plain</p>", attachments: [] } });
+  if (req.url === "/messages/9") return reply({ id: 9, parts: { text: "", html: "<p>Only</p>", attachments: [] } });
   return reply({ error: `Not found: ${req.method} ${req.url}` });
 });
 await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
@@ -114,6 +117,16 @@ test("HTML part is truncated", fullData?.parts?.htmlTruncated === true && fullDa
 const raw = await tb("--max-body", "10", "read", "7", "--raw");
 const rawData = raw.json?.data ?? raw.json;
 test("raw source is truncated", rawData?.rawTruncated === true || /\.\.\.\[truncated\]/.test(raw.out), raw.out.slice(0, 200));
+
+console.log("\n\x1b[1mDefault read (#53)\x1b[0m");
+const textRead = await tb("read", "8");
+const textData = textRead.json?.data ?? textRead.json;
+test("default read leaves out the HTML when there is text", textData?.parts?.text === "Plain" && !("html" in textData.parts), textRead.out);
+const htmlRead = await tb("read", "9");
+const htmlData = htmlRead.json?.data ?? htmlRead.json;
+test("default read keeps the HTML when it is the only body", htmlData?.parts?.html === "<p>Only</p>", htmlRead.out);
+const searchHelp = await tb("search", "--help");
+test("search --from help mentions domains", /part\s+of\s+the\s+name\s+or\s+address\s+such\s+as\s+a\s+domain/.test(searchHelp.out), searchHelp.out);
 
 console.log("\n\x1b[1mOutgoing attachments (safe folder)\x1b[0m");
 const outbox = join(HOME, "outbox");

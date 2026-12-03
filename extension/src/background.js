@@ -241,9 +241,15 @@ async function handleRequest({ method, path, body }) {
     let mode = query ? (searchMode === "body" ? "body" : "fulltext") : null;
     if (mode === "fulltext") q.fullText = query;
     if (mode === "body") q.body = query;
+    for (const [key, value] of [["fromAddress", fromAddress], ["toAddress", toAddress]]) {
+      if (value !== undefined && value !== null && typeof value !== "string") throw invalidArgs(`${key} must be a string`);
+    }
     if (accountId) q.accountId = accountId;
-    if (fromAddress) q.author = fromAddress;
-    if (toAddress) q.recipients = toAddress;
+    // A domain or part of an address finds nothing natively (#52): match those here instead.
+    const fromPart = fromAddress ? partialAddress(fromAddress) : null;
+    const toPart = toAddress ? partialAddress(toAddress) : null;
+    if (fromAddress && fromPart === null) q.author = fromAddress;
+    if (toAddress && toPart === null) q.recipients = toAddress;
     if (subject) q.subject = subject;
     if (headerMessageId) q.headerMessageId = stripAngleBrackets(headerMessageId);
     if (unreadOnly) q.unread = true;
@@ -264,8 +270,12 @@ async function handleRequest({ method, path, body }) {
     // messages.query returns database order, not date order (see #15): sort every match newest
     // first before `limit` is applied, otherwise a broad search returns the oldest matches.
     const newestFirst = (a, b) => new Date(b.date) - new Date(a.date);
+    const recipientsOf = (m) => [...(m.recipients || []), ...(m.ccList || []), ...(m.bccList || [])];
+    const accept = (m) => visibleMsg(m) &&
+      (fromPart === null || (m.author || "").toLowerCase().includes(fromPart)) &&
+      (toPart === null || recipientsOf(m).some((r) => String(r).toLowerCase().includes(toPart)));
     const run = () => collectMessages(() => messenger.messages.query(q), limit,
-      { accept: visibleMsg, compare: newestFirst });
+      { accept, compare: newestFirst });
     let result;
     try {
       result = await run();
@@ -317,7 +327,7 @@ async function handleRequest({ method, path, body }) {
           messenger.messages.get(id),
           messenger.messages.getFull(id),
         ]);
-        return { ...formatMessage(msg), parts: extractParts(full) };
+        return { ...formatMessage(msg), parts: readParts(full) };
       } catch (e) {
         return { id, error: e.message };
       }
@@ -410,8 +420,7 @@ async function handleRequest({ method, path, body }) {
     const msgId = parseInt(fullMatch[1]);
     const msg = await messenger.messages.get(msgId);
     const full = await messenger.messages.getFull(msgId);
-    const parts = extractParts(full);
-    return { ...formatMessage(msg), parts };
+    return { ...formatMessage(msg), parts: readParts(full) };
   }
 
   // Download state: retrieve the message (errors propagate), then read Thunderbird's own
@@ -520,7 +529,8 @@ async function handleRequest({ method, path, body }) {
     const msg = await messenger.messages.get(msgId);
     if (!msg) return { error: "Message not found" };
     const full = await messenger.messages.getFull(msgId);
-    return { ...formatMessage(msg), parts: extractParts(full) };
+    // Default read: headers and text; the HTML is in /full (#53).
+    return { ...formatMessage(msg), parts: readParts(full, { html: false }) };
   }
 
   // ─── Tags ───────────────────────────────────────────────────────
@@ -960,6 +970,27 @@ function extractParts(part, result = { text: "", html: "", attachments: [] }) {
   return result;
 }
 
+/**
+ * Body parts for a read. HTML-only mail gets `text` from its HTML, with hidden content removed
+ * (`textFromHtml: true`, #53). `html` is included only when asked for, or when that conversion
+ * failed and the HTML is the only body left.
+ */
+function readParts(full, { html = true } = {}) {
+  const parts = extractParts(full);
+  let keepHtml = html;
+  if (!parts.text.trim() && parts.html) {
+    try {
+      parts.text = htmlToText(parts.html);
+      parts.textFromHtml = true;
+    } catch (error) {
+      console.error("[tb-ai] Could not convert the HTML body to text:", error.message);
+      keepHtml = true;
+    }
+  }
+  if (!keepHtml) delete parts.html;
+  return parts;
+}
+
 async function flattenFolders(folder, depth = 0) {
   // Account roots are containers; Thunderbird rejects count requests for them.
   const info = folder.isRoot ? {} : await messenger.folders.getFolderInfo(folder);
@@ -1038,6 +1069,21 @@ async function collectMessages(queryFn, limit, { unreadOnly = false, flaggedOnly
       }
     }
   }
+}
+
+/**
+ * messages.query matches the address part of `author` and `recipients` only in full, so a domain
+ * or a piece of an address ("ebay.com", "@ebay.com", "billing@") finds nothing (#52). Anything
+ * that is not a full address is therefore matched here, as a case-insensitive substring of the
+ * header, and the lowercased value is returned. Returns null for values Thunderbird matches
+ * itself: a full address, "Name <address>", or a ";" list of them.
+ */
+function partialAddress(value) {
+  const v = value.trim();
+  const address = "[^\\s@<>;,]+@[^\\s@<>;,]+";
+  if (new RegExp(`^${address}$`).test(v) || new RegExp(`^[^<>]*<${address}>$`).test(v)) return null;
+  if (v.includes(";")) return null;
+  return v.toLowerCase();
 }
 
 /** Predicate for bulk filters (olderThan days, from substring, subject substring, subjectPattern regex). */

@@ -244,8 +244,8 @@ program
   .description("Search messages across all accounts")
   .option("-a, --account <id>", "limit to specific account")
   .option("--folder <id>", "limit to specific folder")
-  .option("--from <address>", "filter by sender")
-  .option("--to <address>", "filter by recipient")
+  .option("--from <address>", "filter by sender: full address, or part of the name or address such as a domain")
+  .option("--to <address>", "filter by recipient (To/Cc/Bcc); same matching as --from")
   .option("--subject <text>", "filter by subject")
   .option("--unread", "unread only")
   .option("--flagged", "flagged only")
@@ -342,7 +342,13 @@ program
       const data = await api("GET", `/messages/${parseMessageId(messageId)}`, null, timeout);
       output(data.parts?.text || data.body || "", g.format, { ...outOpts, raw: true });
     } else {
-      const data = await api("GET", `/messages/${parseMessageId(messageId)}`, null, timeout);
+      let data = await api("GET", `/messages/${parseMessageId(messageId)}`, null, timeout);
+      // Default is headers + text (#53). An older add-on also sends the HTML: drop it unless it is
+      // the only body there is.
+      if (data?.parts && typeof data.parts === "object" && "html" in data.parts && (data.parts.text || "").trim()) {
+        const { html, ...parts } = data.parts;
+        data = { ...data, parts };
+      }
       output(data, g.format, outOpts);
     }
   }));

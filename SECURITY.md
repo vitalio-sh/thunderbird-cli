@@ -104,12 +104,14 @@ Covered by `npm run test:bridge-security`.
 
 > **Status: this section is a design proposal, not a description of shipped code.**
 >
-> **None of Defenses 1–8 below are implemented.** There is no sanitization
-> pass, no `_trust` block, no `suspiciousPatterns`, no `sanitization` report,
+> **Defenses 1–8 below are not implemented, except one part of Defense 2:**
+> when a message has no text part, its HTML is converted to text with hidden
+> elements and invisible characters removed (see Defense 2). Apart from that
+> there is no sanitization pass, no `_trust` block, no `suspiciousPatterns`, no `sanitization` report,
 > no `--mark-untrusted` flag, no `--read-only` flag, no audit log, no rate
 > limiting, no URL extraction and no attachment risk scoring anywhere in
 > `extension/src/background.js`, `bridge/bridge.js` or `cli/src/`. Message
-> bodies are passed through exactly as Thunderbird returns them. The matching
+> bodies are otherwise passed through exactly as Thunderbird returns them. The matching
 > items in `SPEC.md` are correctly unchecked (`- [ ]`); this file's present
 > tense was misleading and should be read as future work.
 >
@@ -182,6 +184,15 @@ Applied during HTML-to-text conversion in the extension:
 | Base64 in attributes | Encoded payloads | Flag and report |
 
 Output includes `sanitization` report so agent knows what was removed.
+
+**Shipped so far** (`extension/src/html-text.js`, used only when a message has no
+text part): scripts, styles, comments and form fields are dropped, and so are elements
+with the `hidden` attribute or an inline `display: none`, `visibility: hidden`,
+`opacity: 0`, a font size under 2px, off-screen positioning or text indent,
+zero height or width with `overflow: hidden`, or `mso-hide: all`. Zero-width,
+direction-control and Unicode tag characters are removed. Not covered: rules in
+stylesheets and classes, text coloured like its background, homoglyphs, and the
+`sanitization` report.
 
 ### Defense 3: Suspicious Pattern Detection
 
@@ -478,7 +489,7 @@ implemented; agent patterns are guidance for the calling agent, not code.
 
 | Layer | Where | What | Blocks attacks | Status |
 |-------|-------|------|---------------|--------|
-| HTML sanitization | Extension | Strips hidden text | Hidden instruction injection | planned |
+| HTML sanitization | Extension | Strips hidden text | Hidden instruction injection | partial: HTML-only mail is converted to text without inline-hidden elements and invisible characters; HTML bodies are otherwise unfiltered |
 | Trust boundaries | CLI output | Marks trusted/untrusted fields | Confused deputy | planned |
 | Suspicious patterns | CLI output | Flags injection-like text | Direct prompt injection | planned |
 | Junk exclusion | CLI defaults | Excludes spam from results | Spam-based injection | shipped |

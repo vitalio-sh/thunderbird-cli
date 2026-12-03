@@ -32,6 +32,7 @@
     "scripts": [
       "src/settings.js",
       "src/thread-utils.js",
+      "src/html-text.js",
       "src/background.js"
     ]
   },
