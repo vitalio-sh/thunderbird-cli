@@ -5,7 +5,7 @@ compatibility: Requires Mozilla Thunderbird 128+ with the thunderbird-cli WebExt
 license: MIT
 metadata:
   author: Vitalii Ionov
-  version: 1.2.0
+  version: 1.3.0
   mcp-server: thunderbird-cli-mcp
   category: communication
   tags: [email, thunderbird, imap, smtp, mcp, productivity, localhost, privacy]

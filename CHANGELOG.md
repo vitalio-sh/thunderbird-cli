@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-03
+
+npm packages 1.3.0; Thunderbird extension 2.3.0. **Default reads no longer include the HTML** (see Changed); the search, read and HTML-to-text fixes need the new add-on.
+
 ### Changed
 - **Default reads no longer include the HTML** (#53). `tb read` and MCP `email_read` without a mode return headers and text, as documented; the HTML is in `--full` / `mode: "full"`. With an older add-on the clients drop the HTML themselves unless it is the only body.
 - MCP results are smaller (#53): compact JSON instead of indented, and message lists leave out empty lists (`ccList`, `bccList`, `tags`), null values, and the folder when the caller named it (`email_list`, or `email_search` with `folderId`).
