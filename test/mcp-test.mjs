@@ -72,6 +72,11 @@ function handle({ method, path, body }) {
           junk: false,
           size: 100,
           tags: [],
+          folder: { accountId: "acct1", path: "/INBOX", name: "Inbox" },
+          recipients: ["me@b.com"],
+          ccList: [],
+          bccList: [],
+          headerMessageId: "m1@b.com",
         },
       ],
       total: 1,
@@ -92,10 +97,20 @@ function handle({ method, path, body }) {
           junk: false,
           size: 100,
           tags: [],
+          folder: { accountId: "acct1", path: "/INBOX", name: "Inbox" },
+          recipients: ["me@b.com"],
+          ccList: [],
+          bccList: [],
+          headerMessageId: "m1@b.com",
         },
       ],
       total: 1,
     };
+  // An older add-on sends the HTML in default reads too: #2 is HTML-only, #3 has both bodies.
+  if (path === "/messages/2" && method === "GET")
+    return { id: 2, subject: "News", ccList: [], parts: { text: "", html: "<p>Only HTML</p>", attachments: [] } };
+  if (path === "/messages/3" && method === "GET")
+    return { id: 3, subject: "Both", parts: { text: "Plain", html: "<p>Plain</p>", attachments: [] } };
   if (path?.match(/^\/messages\/\d+$/) && method === "GET")
     return {
       id: 1,
@@ -110,7 +125,8 @@ function handle({ method, path, body }) {
     return { id: 1, subject: "Test", parts: { text: "Hello", html: "<p>Hi</p>", attachments: [] } };
   if (path?.match(/\/check-download$/))
     return { id: 1, downloadState: "full", size: 100, hasBody: true };
-  if (path?.match(/\/thread$/)) return { thread: [{ id: 1, subject: "Test" }], count: 1 };
+  if (path?.match(/\/thread$/))
+    return { thread: [{ id: 1, subject: "Test", ccList: [], folder: { path: "/INBOX" }, threadMatch: "references" }], count: 1 };
   if (path?.match(/\/attachments$/))
     return [{ name: "f.pdf", contentType: "application/pdf", partName: "1.2", size: 5000 }];
   if (path?.match(/\/attachment$/) && method === "POST")
@@ -394,6 +410,45 @@ test(
   await client.callTool("email_list", { folderId: "f1", sort: "date", sortOrder: "desc" }),
   (r) => r.messages !== undefined
 );
+
+console.log("\n\x1b[1mLean message lists (#53)\x1b[0m");
+const leanSearch = await client.callTool("email_search", { query: "test" });
+test("search leaves out empty lists", leanSearch, (r) => r.messages[0].id === 1 &&
+  !("ccList" in r.messages[0]) && !("bccList" in r.messages[0]) && !("tags" in r.messages[0]) &&
+  r.messages[0].recipients?.[0] === "me@b.com" && r.messages[0].read === false);
+test("search keeps the folder across folders", leanSearch, (r) => r.messages[0].folder?.path === "/INBOX");
+test("search inside one folder leaves out the folder",
+  await client.callTool("email_search", { query: "test", folderId: "acct1://INBOX" }),
+  (r) => r.messages[0].id === 1 && !("folder" in r.messages[0]));
+test("search fields keeps only those fields plus id",
+  await client.callTool("email_search", { query: "test", fields: ["subject", "author"] }),
+  (r) => JSON.stringify(Object.keys(r.messages[0])) === '["id","subject","author"]' && r.total === 1);
+test("search fields can ask for the folder",
+  await client.callTool("email_search", { query: "test", folderId: "acct1://INBOX", fields: ["folder"] }),
+  (r) => r.messages[0].folder?.path === "/INBOX");
+test("an unknown field is rejected",
+  await client.callTool("email_search", { query: "test", fields: ["body"] }),
+  (r) => r.code === "INVALID_ARGS");
+test("list leaves out the folder it was asked for",
+  await client.callTool("email_list", { folderId: "acct1://INBOX" }),
+  (r) => r.messages[0].id === 1 && !("folder" in r.messages[0]) && !("ccList" in r.messages[0]));
+test("list fields",
+  await client.callTool("email_list", { folderId: "acct1://INBOX", fields: ["dateLocal", "subject"] }),
+  (r) => JSON.stringify(Object.keys(r.messages[0])) === '["id","subject"]');
+test("thread fields keep how each message was matched",
+  await client.callTool("email_thread", { messageId: 1, fields: ["subject"] }),
+  (r) => JSON.stringify(r.thread[0]) === '{"id":1,"subject":"Test","threadMatch":"references"}' && r.count === 1);
+const rawSearch = await client.send("tools/call", { name: "email_search", arguments: { query: "test" } });
+test("results are compact JSON", rawSearch.result, (r) => !/\n/.test(r.content[0].text));
+test("default read of an HTML-only message keeps the HTML from an older add-on",
+  await client.callTool("email_read", { messageId: 2 }),
+  (r) => r.parts.html === "<p>Only HTML</p>" && !("ccList" in r));
+test("default read leaves out the HTML when there is text",
+  await client.callTool("email_read", { messageId: 3 }),
+  (r) => r.parts.text === "Plain" && !("html" in r.parts));
+test("full read keeps the HTML",
+  await client.callTool("email_read", { messageId: 3, mode: "full" }),
+  (r) => r.parts.html === "<p>Hi</p>");
 
 test(
   "email_read default",

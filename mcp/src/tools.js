@@ -42,6 +42,40 @@ function pathSegment(value, label) {
   return encodeURIComponent(s);
 }
 
+/** Fields of a message summary, as returned by search, list, thread and read. */
+const MESSAGE_FIELDS = ["id", "date", "dateLocal", "author", "subject", "read", "flagged", "junk",
+  "size", "tags", "folder", "recipients", "ccList", "bccList", "headerMessageId"];
+
+const fieldsSchema = {
+  type: "array",
+  items: { type: "string", enum: MESSAGE_FIELDS },
+  uniqueItems: true,
+  description:
+    "Return only these fields for each message (id is always included), e.g. [\"dateLocal\", \"author\", \"subject\"]. Cuts the response size.",
+};
+
+/**
+ * Keeps message lists small (#53): empty lists and null values are left out, so is `folder`
+ * when the caller already named the folder, and with `fields` only those header fields remain.
+ * Keys that are not header fields (`threadMatch`, `parts`, `error`) always stay.
+ */
+function leanMessage(msg, { fields, dropFolder = false } = {}) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+  const out = {};
+  for (const [key, value] of Object.entries(msg)) {
+    if (fields && key !== "id" && MESSAGE_FIELDS.includes(key) && !fields.includes(key)) continue;
+    if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) continue;
+    if (key === "folder" && dropFolder && !fields?.includes("folder")) continue;
+    out[key] = value;
+  }
+  return out;
+}
+
+function leanList(result, key, options) {
+  if (!result || !Array.isArray(result[key])) return result;
+  return { ...result, [key]: result[key].map((msg) => leanMessage(msg, options)) };
+}
+
 export const tools = [
   // ─── 1. Stats ──────────────────────────────────────────────────
   {
@@ -77,7 +111,7 @@ export const tools = [
   {
     name: "email_search",
     description:
-      "Search for emails across all accounts. Supports filters by sender, recipient, subject, date range, attachments, tags. Excludes junk by default. Use --fields to minimize token cost.",
+      "Search for emails across all accounts, newest first. Supports filters by sender, recipient, subject, date range, attachments, tags. Excludes junk by default. Use fields to cut the response size.",
     inputSchema: {
       type: "object",
       properties: {
@@ -93,8 +127,15 @@ export const tools = [
         },
         accountId: { type: "string", description: "Limit to specific account" },
         folderId: { type: "string", description: "Limit to specific folder" },
-        from: { type: "string", description: "Filter by sender address" },
-        to: { type: "string", description: "Filter by recipient address" },
+        from: {
+          type: "string",
+          description:
+            "Filter by sender: a full address, or any part of the name or address, such as a domain ('ebay.com', '@ebay.com'). Anything but a full address is matched by the add-on and is slower on big mailboxes; add folderId or since to narrow it.",
+        },
+        to: {
+          type: "string",
+          description: "Filter by recipient (To, Cc or Bcc). Same matching as from",
+        },
         subject: { type: "string", description: "Filter by subject substring" },
         unread: { type: "boolean", description: "Unread only" },
         flagged: { type: "boolean", description: "Flagged/starred only" },
@@ -113,6 +154,7 @@ export const tools = [
           description: "Include junk messages (default: false)",
         },
         limit: { type: "integer", minimum: 0, description: "Max results", default: 25 },
+        fields: fieldsSchema,
       },
     },
     handler: async (args, api) => {
@@ -145,7 +187,8 @@ export const tools = [
       if (args.sizeMax != null) body.sizeMax = args.sizeMax;
       if (args.includeJunk) body.includeJunk = true;
       try {
-        return await api("POST", "/messages/search", body);
+        const result = await api("POST", "/messages/search", body);
+        return leanList(result, "messages", { fields: args.fields, dropFolder: !!args.folderId });
       } catch (err) {
         if (err.code === "TIMEOUT") {
           err.message =
@@ -182,6 +225,7 @@ export const tools = [
           description: "Sort direction",
         },
         limit: { type: "integer", minimum: 0, description: "Max results", default: 25 },
+        fields: fieldsSchema,
       },
       required: ["folderId"],
     },
@@ -192,7 +236,8 @@ export const tools = [
       if (args.offset) body.offset = args.offset;
       if (args.sort) body.sort = args.sort;
       if (args.sortOrder) body.sortOrder = args.sortOrder;
-      return await api("POST", "/messages/list", body);
+      const result = await api("POST", "/messages/list", body);
+      return leanList(result, "messages", { fields: args.fields, dropFolder: true });
     },
   },
 
@@ -200,7 +245,7 @@ export const tools = [
   {
     name: "email_read",
     description:
-      "Read a specific email message. Modes: 'default' (headers + text body), 'headers' (cheapest), 'full' (with HTML), 'raw' (RFC822). Use maxBody to truncate long messages.",
+      "Read a specific email message. Modes: 'default' (headers + text body; for HTML-only mail the text is converted from the HTML with hidden content removed, marked textFromHtml), 'headers' (cheapest), 'full' (adds the HTML), 'raw' (RFC822). Use maxBody to truncate long messages.",
     inputSchema: {
       type: "object",
       properties: {
@@ -234,6 +279,15 @@ export const tools = [
         result = await api("GET", `/messages/${id}/check-download`);
       else result = await api("GET", `/messages/${id}`);
 
+      // Default mode is headers + text. An older add-on also sends the HTML: drop it unless it is
+      // the only body there is.
+      if (mode === "default" && result?.parts && typeof result.parts === "object" &&
+          "html" in result.parts && (result.parts.text || "").trim()) {
+        const { html, ...rest } = result.parts;
+        result = { ...result, parts: rest };
+      }
+      if (mode === "default" || mode === "full" || mode === "headers") result = leanMessage(result);
+
       // Apply maxBody truncation
       const max = args.maxBody;
       if (max > 0) {
@@ -264,11 +318,13 @@ export const tools = [
       type: "object",
       properties: {
         messageId: { type: "integer", minimum: 1, description: "Message ID" },
+        fields: fieldsSchema,
       },
       required: ["messageId"],
     },
     handler: async (args, api) => {
-      return await api("GET", `/messages/${msgId(args.messageId)}/thread`);
+      const result = await api("GET", `/messages/${msgId(args.messageId)}/thread`);
+      return leanList(result, "thread", { fields: args.fields });
     },
   },
 

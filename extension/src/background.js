@@ -89,6 +89,50 @@ function scheduleReconnect() {
   }, delay);
 }
 
+/**
+ * Inserts content at the top of a compose editor and leaves the rest alone. Replacing the whole
+ * body with setComposeDetails loses the native state of quoted inline images (#50).
+ * `content` is text for a plain-text editor, otherwise HTML.
+ */
+async function prependToComposeEditor(tabId, content, isPlainText) {
+  function insert(content, isPlainText) {
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.body.focus();
+    if (!document.execCommand(isPlainText ? "insertText" : "insertHTML", false, content)) {
+      throw new Error("Could not insert text into the native compose editor");
+    }
+    return true;
+  }
+  const result = await messenger.tabs.executeScript(tabId, {
+    code: `(${insert.toString()})(${JSON.stringify(content)}, ${JSON.stringify(isPlainText)})`,
+  });
+  if (result?.length !== 1 || result[0] !== true) throw new Error("Insertion into the compose editor was not confirmed");
+}
+
+/**
+ * HTML for plain text: a paragraph per blank-line block, <br> for single line breaks. Built as
+ * nodes in an inert document, so the text cannot become markup. Line breaks use <br> rather than
+ * white-space: pre-wrap, which Outlook ignores.
+ */
+function plainTextToHtml(text) {
+  const doc = new DOMParser().parseFromString("", "text/html");
+  const block = doc.createElement("div");
+  for (const paragraph of text.trim().split(/\n\s*\n/)) {
+    const p = doc.createElement("p");
+    paragraph.split("\n").forEach((line, i) => {
+      if (i) p.append(doc.createElement("br"));
+      p.append(line);
+    });
+    block.append(p);
+  }
+  return block.outerHTML;
+}
+
 // Start connection
 connect();
 
@@ -241,9 +285,15 @@ async function handleRequest({ method, path, body }) {
     let mode = query ? (searchMode === "body" ? "body" : "fulltext") : null;
     if (mode === "fulltext") q.fullText = query;
     if (mode === "body") q.body = query;
+    for (const [key, value] of [["fromAddress", fromAddress], ["toAddress", toAddress]]) {
+      if (value !== undefined && value !== null && typeof value !== "string") throw invalidArgs(`${key} must be a string`);
+    }
     if (accountId) q.accountId = accountId;
-    if (fromAddress) q.author = fromAddress;
-    if (toAddress) q.recipients = toAddress;
+    // A domain or part of an address finds nothing natively (#52): match those here instead.
+    const fromPart = fromAddress ? partialAddress(fromAddress) : null;
+    const toPart = toAddress ? partialAddress(toAddress) : null;
+    if (fromAddress && fromPart === null) q.author = fromAddress;
+    if (toAddress && toPart === null) q.recipients = toAddress;
     if (subject) q.subject = subject;
     if (headerMessageId) q.headerMessageId = stripAngleBrackets(headerMessageId);
     if (unreadOnly) q.unread = true;
@@ -261,16 +311,25 @@ async function handleRequest({ method, path, body }) {
       if (sizeMax != null) q.size.max = sizeMax;
     }
 
+    // messages.query returns database order, not date order (see #15): sort every match newest
+    // first before `limit` is applied, otherwise a broad search returns the oldest matches.
+    const newestFirst = (a, b) => new Date(b.date) - new Date(a.date);
+    const recipientsOf = (m) => [...(m.recipients || []), ...(m.ccList || []), ...(m.bccList || [])];
+    const accept = (m) => visibleMsg(m) &&
+      (fromPart === null || (m.author || "").toLowerCase().includes(fromPart)) &&
+      (toPart === null || recipientsOf(m).some((r) => String(r).toLowerCase().includes(toPart)));
+    const run = () => collectMessages(() => messenger.messages.query(q), limit,
+      { accept, compare: newestFirst });
     let result;
     try {
-      result = await collectMessages(() => messenger.messages.query(q), limit, { accept: visibleMsg });
+      result = await run();
     } catch (e) {
       if (mode !== "fulltext") throw e;
       // Older Thunderbird without fullText support: fall back to a body scan.
       delete q.fullText;
       q.body = query;
       mode = "body";
-      result = await collectMessages(() => messenger.messages.query(q), limit, { accept: visibleMsg });
+      result = await run();
     }
     if (mode) result.searchMode = mode;
     return result;
@@ -312,7 +371,7 @@ async function handleRequest({ method, path, body }) {
           messenger.messages.get(id),
           messenger.messages.getFull(id),
         ]);
-        return { ...formatMessage(msg), parts: extractParts(full) };
+        return { ...formatMessage(msg), parts: readParts(full) };
       } catch (e) {
         return { id, error: e.message };
       }
@@ -405,8 +464,7 @@ async function handleRequest({ method, path, body }) {
     const msgId = parseInt(fullMatch[1]);
     const msg = await messenger.messages.get(msgId);
     const full = await messenger.messages.getFull(msgId);
-    const parts = extractParts(full);
-    return { ...formatMessage(msg), parts };
+    return { ...formatMessage(msg), parts: readParts(full) };
   }
 
   // Download state: retrieve the message (errors propagate), then read Thunderbird's own
@@ -515,7 +573,8 @@ async function handleRequest({ method, path, body }) {
     const msg = await messenger.messages.get(msgId);
     if (!msg) return { error: "Message not found" };
     const full = await messenger.messages.getFull(msgId);
-    return { ...formatMessage(msg), parts: extractParts(full) };
+    // Default read: headers and text; the HTML is in /full (#53).
+    return { ...formatMessage(msg), parts: readParts(full, { html: false }) };
   }
 
   // ─── Tags ───────────────────────────────────────────────────────
@@ -577,25 +636,21 @@ async function handleRequest({ method, path, body }) {
     const tab = await messenger.compose.beginReply(messageId, type, isHTML ? { isPlainText: false } : {});
     try {
       const original = await messenger.compose.getComposeDetails(tab.id);
-      if (!original.isPlainText) {
-        const doc = new DOMParser().parseFromString(original.body || "", "text/html");
-        const intro = doc.createElement("div");
+      if (replyBody && !original.isPlainText) {
+        let html;
         if (isHTML) {
           // Parse into a separate inert document and import the nodes (no innerHTML).
+          const doc = new DOMParser().parseFromString("", "text/html");
+          const intro = doc.createElement("div");
           const parsed = new DOMParser().parseFromString(replyBody, "text/html");
           for (const node of [...parsed.body.childNodes]) intro.append(doc.importNode(node, true));
+          html = intro.outerHTML;
+        } else {
+          html = plainTextToHtml(replyBody);
         }
-        else for (const paragraph of replyBody.trim().split(/\n\s*\n/)) {
-          const p = doc.createElement("p");
-          p.textContent = paragraph.replace(/\s*\n\s*/g, " ");
-          intro.append(p);
-        }
-        doc.body.prepend(intro);
-        await messenger.compose.setComposeDetails(tab.id, { body: doc.documentElement.outerHTML });
-      } else {
-        await messenger.compose.setComposeDetails(tab.id, {
-          plainTextBody: replyBody + "\n\n" + (original.plainTextBody || ""),
-        });
+        await prependToComposeEditor(tab.id, html, false);
+      } else if (replyBody) {
+        await prependToComposeEditor(tab.id, replyBody + "\n\n", true);
       }
       for (const file of replyFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {
@@ -987,6 +1042,27 @@ function extractParts(part, result = { text: "", html: "", attachments: [] }) {
   return result;
 }
 
+/**
+ * Body parts for a read. HTML-only mail gets `text` from its HTML, with hidden content removed
+ * (`textFromHtml: true`, #53). `html` is included only when asked for, or when that conversion
+ * failed and the HTML is the only body left.
+ */
+function readParts(full, { html = true } = {}) {
+  const parts = extractParts(full);
+  let keepHtml = html;
+  if (!parts.text.trim() && parts.html) {
+    try {
+      parts.text = htmlToText(parts.html);
+      parts.textFromHtml = true;
+    } catch (error) {
+      console.error("[tb-ai] Could not convert the HTML body to text:", error.message);
+      keepHtml = true;
+    }
+  }
+  if (!keepHtml) delete parts.html;
+  return parts;
+}
+
 async function flattenFolders(folder, depth = 0) {
   // Account roots are containers; Thunderbird rejects count requests for them.
   const info = folder.isRoot ? {} : await messenger.folders.getFolderInfo(folder);
@@ -1065,6 +1141,21 @@ async function collectMessages(queryFn, limit, { unreadOnly = false, flaggedOnly
       }
     }
   }
+}
+
+/**
+ * messages.query matches the address part of `author` and `recipients` only in full, so a domain
+ * or a piece of an address ("ebay.com", "@ebay.com", "billing@") finds nothing (#52). Anything
+ * that is not a full address is therefore matched here, as a case-insensitive substring of the
+ * header, and the lowercased value is returned. Returns null for values Thunderbird matches
+ * itself: a full address, "Name <address>", or a ";" list of them.
+ */
+function partialAddress(value) {
+  const v = value.trim();
+  const address = "[^\\s@<>;,]+@[^\\s@<>;,]+";
+  if (new RegExp(`^${address}$`).test(v) || new RegExp(`^[^<>]*<${address}>$`).test(v)) return null;
+  if (v.includes(";")) return null;
+  return v.toLowerCase();
 }
 
 /** Predicate for bulk filters (olderThan days, from substring, subject substring, subjectPattern regex). */
