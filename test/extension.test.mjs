@@ -795,14 +795,6 @@ test("forward keeps the forwarded message and adds files separately",
     assert.equal(tabId, 3);
     const document = {
       body, createRange: () => range,
-      createElement(tag) {
-        assert.equal(tag, "div");
-        return { style: {}, textContent: "", get outerHTML() {
-          assert.equal(this.style.whiteSpace, "pre-wrap");
-          assert.equal(this.style.marginBottom, "1em");
-          return `<div>${this.textContent.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</div>`;
-        } };
-      },
       execCommand(command, ui, content) {
         inserted = { command, content };
         if (insertionWorks) nodes.unshift({ content });
@@ -813,6 +805,17 @@ test("forward keeps the forwarded message and adds files separately",
     return emptyResult ? [] : [vm.runInNewContext(code, { document, window })];
   };
   const reset = () => { calls.compose.length = 0; nodes = [quote]; inserted = null; };
+  // plainTextToHtml builds the note in an inert document; this stands in for DOMParser.
+  const escapeHtml = (t) => t.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  ctx.DOMParser = class {
+    parseFromString() {
+      return { createElement: (tag) => ({ children: [], append(child) { this.children.push(child); },
+        get outerHTML() {
+          if (tag === "br") return "<br>";
+          return `<${tag}>${this.children.map((c) => typeof c === "string" ? escapeHtml(c) : c.outerHTML).join("")}</${tag}>`;
+        } }) };
+    }
+  };
   for (const isPlain of [false, true]) {
     plain = isPlain;
     reset();
@@ -822,13 +825,14 @@ test("forward keeps the forwarded message and adds files separately",
     test(`inline forward preserves native content (${plain ? "text" : "HTML"})`,
       begin.type === "forwardInline" && !Object.hasOwn(begin.details, "body") &&
       !Object.hasOwn(begin.details, "plainTextBody") && !Object.hasOwn(begin.details, "attachments") &&
-      begin.details.cc.length === 0 && begin.details.bcc.length === 0 &&
+      !Object.hasOwn(begin.details, "cc") && !Object.hasOwn(begin.details, "bcc") &&
       nodes.length === 2 && nodes[1] === quote && nodes[1].image === quote.image &&
       !calls.compose.some((c) => c.op === "set") &&
       calls.compose.some((c) => c.op === "addAttachment") && calls.compose.some((c) => c.op === "saveMessage"));
     test(`inline note preserves text and line breaks (${plain ? "text" : "HTML"})`,
       inserted.command === (plain ? "insertText" : "insertHTML") &&
-      inserted.content === (plain ? 'FYI <tag> & "quote"\nnext line\n\n' : '<div>FYI &lt;tag&gt; &amp; "quote"\nnext line</div>'));
+      inserted.content === (plain ? 'FYI <tag> & "quote"\nnext line\n\n' : '<div><p>FYI &lt;tag&gt; &amp; "quote"<br>next line</p></div>'),
+      JSON.stringify(inserted));
   }
   reset();
   const opened = await handle("POST", "/forward", { messageId: 5, to: "x@example.org", inline: true, open: true });
@@ -856,6 +860,7 @@ test("forward keeps the forwarded message and adds files separately",
     }
   }
   delete storageData.sendPolicy;
+  delete ctx.DOMParser;
   Object.assign(messenger.compose, originalCompose);
   messenger.tabs = originalTabs;
 }

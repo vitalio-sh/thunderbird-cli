@@ -679,34 +679,14 @@ async function handleRequest({ method, path, body }) {
     const recipients = Array.isArray(to) ? to : [to];
     const tab = await messenger.compose.beginForward(
       messageId, inline ? "forwardInline" : "forwardAsAttachment",
-      inline ? { to: recipients, cc: [], bcc: [] } :
-        { to: recipients, isPlainText: true, plainTextBody: fwdBody || "" }
+      // No cc/bcc for inline: empty lists would wipe the identity's automatic CC/BCC.
+      inline ? { to: recipients } : { to: recipients, isPlainText: true, plainTextBody: fwdBody || "" }
     );
     try {
       if (inline && fwdBody) {
         const { isPlainText } = await messenger.compose.getComposeDetails(tab.id);
-        // Insert only the note; replacing the body can break native quoted images.
-        const results = await messenger.tabs.executeScript(tab.id, {
-          code: `(${function (note, plain) {
-            const range = document.createRange();
-            range.selectNodeContents(document.body);
-            range.collapse(true);
-            document.body.focus();
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            let content = note + "\n\n";
-            if (!plain) {
-              const block = document.createElement("div");
-              block.textContent = note;
-              block.style.whiteSpace = "pre-wrap";
-              block.style.marginBottom = "1em";
-              content = block.outerHTML;
-            }
-            return document.execCommand(plain ? "insertText" : "insertHTML", false, content);
-          }.toString()})(${JSON.stringify(fwdBody)}, ${JSON.stringify(isPlainText)})`,
-        });
-        if (results?.length !== 1 || results[0] !== true) throw new Error("Could not insert the forwarding note");
+        // Insert only the note; replacing the body can break native quoted images (#50).
+        await prependToComposeEditor(tab.id, isPlainText ? fwdBody + "\n\n" : plainTextToHtml(fwdBody), isPlainText);
       }
       // Add files without replacing Thunderbird's native forwarding attachments.
       for (const file of forwardFiles) await messenger.compose.addAttachment(tab.id, { file });
