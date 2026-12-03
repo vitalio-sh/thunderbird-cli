@@ -8,12 +8,12 @@ plain zip of `extension/` at the release tag. Verify what you install by compari
 works with any Node.js version:
 
 ```bash
-git checkout v1.2.0 && npm ci && npm run build:xpi
-mkdir -p /tmp/a /tmp/b && unzip -oq dist/thunderbird-cli-2.2.0.xpi -d /tmp/a \
-  && unzip -oq dist/releases/thunderbird_ai_bridge-2.2.0-tb.xpi -d /tmp/b && diff -r /tmp/a /tmp/b
+git checkout v1.3.0 && npm ci && npm run build:xpi
+mkdir -p /tmp/a /tmp/b && unzip -oq dist/thunderbird-cli-2.3.0.xpi -d /tmp/a \
+  && unzip -oq dist/releases/thunderbird_ai_bridge-2.3.0-tb.xpi -d /tmp/b && diff -r /tmp/a /tmp/b
 ```
 
-From the release after 2.2.0, `npm run build:xpi` stores files uncompressed with fixed order and
+From 2.3.0 on, `npm run build:xpi` stores files uncompressed with fixed order and
 timestamps, so a rebuild is byte-identical (`cmp`) on any machine. 2.1.1 and 2.2.0 are deflated:
 zlib output differs between Node builds (even Node 24 on macOS vs Linux), so verify those by contents
 as above. Releases up to 2.1.0 also embed build timestamps.
@@ -22,6 +22,7 @@ as above. Releases up to 2.1.0 also embed build timestamps.
 
 | File | Extension version | Obtained from | Date | SHA-256 |
 |---|---|---|---|---|
+| `thunderbird_ai_bridge-2.3.0-tb.xpi` | 2.3.0 | addons.thunderbird.net (self-distribution) | 2026-12-03 | `069b8cd6d18db1c15b3d947b9cb0960c7d394a3a15e632496a52384394a14f56` |
 | `thunderbird_ai_bridge-2.2.0-tb.xpi` | 2.2.0 | addons.thunderbird.net (self-distribution) | 2026-11-12 | `5aaef054b11f370e5a677b452aded8566509e9d35afc97667aa3fde35bc11631` |
 | `thunderbird_ai_bridge-2.1.1-tb.xpi` | 2.1.1 | addons.thunderbird.net (self-distribution) | 2026-11-12 | `cc3eddeebb592801734cc5e1dd6f220643459e15eba63dfe5be559615cba3f29` |
 | `thunderbird_ai_bridge-2.1.0-tb.xpi` | 2.1.0 | addons.thunderbird.net (self-distribution) | 2026-09-14 | `999a3ef550153d49946007375109379d3c69d01701e5ee2f5df2a3ab43f3bdc9` |
