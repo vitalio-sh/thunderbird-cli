@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP results are smaller (#53): compact JSON instead of indented, and message lists leave out empty lists (`ccList`, `bccList`, `tags`), null values, and the folder when the caller named it (`email_list`, or `email_search` with `folderId`).
 
 ### Added
+- Optional inline forwarding: CLI `tb forward --inline` and MCP `email_forward` with `inline: true`. Uses Thunderbird's native inline quotation and attachments, with an optional plain-text note. Forwarding as an attached message and saving as a draft remain the defaults.
 - MCP `fields` on `email_search`, `email_list` and `email_thread` returns only the named message fields; `id` is always included (#53).
 - HTML-only mail (newsletters, feed items) gets `parts.text` converted from its HTML, marked `textFromHtml: true` (#53). The conversion drops scripts, styles, comments, elements hidden with inline styles or the `hidden` attribute, and zero-width, direction-control and Unicode tag characters; link targets stay as `<https://…>`. Text hidden only through stylesheet classes is not detected. Requires the new add-on.
 

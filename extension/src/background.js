@@ -154,7 +154,7 @@ if (typeof messenger !== "undefined" && messenger.idle?.onStateChanged) {
 async function handleRequest({ method, path, body }) {
   if (body != null) {
     if (typeof body !== "object" || Array.isArray(body)) throw invalidArgs("body must be an object");
-    for (const key of ["send", "draft", "open", "isHTML", "replyAll", "read", "flagged", "junk",
+    for (const key of ["send", "draft", "open", "isHTML", "replyAll", "inline", "read", "flagged", "junk",
       "unreadOnly", "hasAttachment", "includeJunk"]) {
       if (body[key] !== undefined && typeof body[key] !== "boolean") throw invalidArgs(`${key} must be boolean`);
     }
@@ -673,14 +673,26 @@ async function handleRequest({ method, path, body }) {
 
   if (path === "/forward" && method === "POST") {
     const { messageId, to, body: fwdBody,
-            send = false, draft = false, open = false } = body;
+            inline = false, send = false, draft = false, open = false } = body;
+    if (fwdBody !== undefined && typeof fwdBody !== "string") throw invalidArgs("body must be a string");
     const forwardFiles = decodeAttachments(body.attachments); // validate before opening a tab
+    const recipients = Array.isArray(to) ? to : [to];
     const tab = await messenger.compose.beginForward(
-      messageId, "forwardAsAttachment",
-      { to: Array.isArray(to) ? to : [to], isPlainText: true, plainTextBody: fwdBody || "" }
+      messageId, inline ? "forwardInline" : "forwardAsAttachment",
+      // No cc/bcc for inline: empty lists would wipe the identity's automatic CC/BCC.
+      inline ? { to: recipients } : { to: recipients, isPlainText: true, plainTextBody: fwdBody || "" }
     );
-    // Added after beginForward so the forwarded message itself stays attached.
-    for (const file of forwardFiles) await messenger.compose.addAttachment(tab.id, { file });
+    try {
+      if (inline && fwdBody) {
+        const { isPlainText } = await messenger.compose.getComposeDetails(tab.id);
+        // Insert only the note; replacing the body can break native quoted images (#50).
+        await prependToComposeEditor(tab.id, isPlainText ? fwdBody + "\n\n" : plainTextToHtml(fwdBody), isPlainText);
+      }
+      // Add files without replacing Thunderbird's native forwarding attachments.
+      for (const file of forwardFiles) await messenger.compose.addAttachment(tab.id, { file });
+    } catch (error) {
+      throw new Error(`Forward tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
+    }
     if (send) {
       await messenger.compose.sendMessage(tab.id, { mode: "sendNow" });
       return { success: true, action: "sent" };
