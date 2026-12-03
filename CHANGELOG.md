@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Default reads no longer include the HTML** (#53). `tb read` and MCP `email_read` without a mode return headers and text, as documented; the HTML is in `--full` / `mode: "full"`. With an older add-on the clients drop the HTML themselves unless it is the only body.
+- MCP results are smaller (#53): compact JSON instead of indented, and message lists leave out empty lists (`ccList`, `bccList`, `tags`), null values, and the folder when the caller named it (`email_list`, or `email_search` with `folderId`).
+
+### Added
+- MCP `fields` on `email_search`, `email_list` and `email_thread` returns only the named message fields; `id` is always included (#53).
+- HTML-only mail (newsletters, feed items) gets `parts.text` converted from its HTML, marked `textFromHtml: true` (#53). The conversion drops scripts, styles, comments, elements hidden with inline styles or the `hidden` attribute, and zero-width, direction-control and Unicode tag characters; link targets stay as `<https://…>`. Text hidden only through stylesheet classes is not detected. Requires the new add-on.
+
 ### Fixed
+- Search by sender or recipient found nothing for a domain or part of an address, such as `ebay.com` or `@ebay.com` (#52). Thunderbird matches the address part only in full, so any value that is not a full address is now matched by the add-on, as a case-insensitive substring of the From, or To/Cc/Bcc, headers. Full addresses still use Thunderbird's filter.
 - `email_search` / `POST /messages/search` returned the *oldest* matches whenever there were more than `limit`: `messages.query` yields database order, and the result was cut before sorting (same cause as #15 for `/messages/list`). Matches are now sorted newest first before `limit` is applied.
 
 ## [1.2.0] — 2026-11-12

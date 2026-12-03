@@ -53,8 +53,8 @@ tb stats --folders         # include per-folder breakdown
 tb search <query> [options]
   -a, --account <id>       # limit to account
   --folder <id>            # limit to folder
-  --from <address>         # filter by sender
-  --to <address>           # filter by recipient
+  --from <address>         # filter by sender: full address, or part of the name or address ("ebay.com")
+  --to <address>           # filter by recipient (To/Cc/Bcc), same matching as --from
   --subject <text>         # filter by subject
   --unread                 # unread only
   --flagged                # flagged/starred only
@@ -74,6 +74,11 @@ large mailboxes but needs **Settings → General → Enable Global Search and In
 `--body-only` scans message bodies directly and can time out on big folders. A timeout is
 always reported as an error with code `TIMEOUT` — never as zero results.
 
+Thunderbird matches the address in `--from`/`--to` only in full. Anything else, such as a
+name, a domain or part of an address (`aws`, `ebay.com`, `@ebay.com`, `billing@`), is matched
+by the add-on instead, as a case-insensitive substring of the header. On a big mailbox that is
+slower, so add `--folder` or `--since` to narrow it.
+
 ## List Messages
 
 ```bash
@@ -89,7 +94,7 @@ tb list <folderId> [options]
 ## Read Messages
 
 ```bash
-tb read <messageId>                   # default: headers + text body + attachments
+tb read <messageId>                   # default: headers + text body + attachments (no HTML)
 tb read <messageId> --headers         # headers only (cheapest)
 tb read <messageId> --full            # include HTML body
 tb read <messageId> --raw             # raw RFC822
@@ -99,6 +104,11 @@ tb read <messageId> --check-download  # check download state
 tb read-batch <id1,id2,id3>           # read multiple messages at once
 tb thread <messageId>                 # full conversation thread
 ```
+
+For HTML-only mail (newsletters, feed items), `parts.text` is converted from the HTML and
+`parts.textFromHtml` is `true`. The conversion drops scripts, styles, elements hidden with
+inline styles or the `hidden` attribute, and invisible characters, and keeps link targets as
+`<https://…>`. Text hidden only by a stylesheet class can still come through.
 
 Each thread entry carries `threadMatch`: `"references"` when it was found through the
 `References` / `In-Reply-To` headers, or `"subject"` when it was only matched by identical
