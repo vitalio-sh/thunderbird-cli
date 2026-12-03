@@ -82,7 +82,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     const result = await tool.handler(args || {}, api);
     return {
-      content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      // Compact JSON: indentation costs tokens and models read it either way (#53).
+      content: [{ type: "text", text: JSON.stringify(result) }],
       isError: Boolean(result && !Array.isArray(result) && result.error),
     };
   } catch (err) {
