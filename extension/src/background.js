@@ -89,8 +89,12 @@ function scheduleReconnect() {
   }, delay);
 }
 
-// Insert only the reply text: replacing the whole quote loses native inline-image state.
-async function prependReplyContent(tabId, content, isPlainText = false) {
+/**
+ * Inserts content at the top of a compose editor and leaves the rest alone. Replacing the whole
+ * body with setComposeDetails loses the native state of quoted inline images (#50).
+ * `content` is text for a plain-text editor, otherwise HTML.
+ */
+async function prependToComposeEditor(tabId, content, isPlainText) {
   function insert(content, isPlainText) {
     const range = document.createRange();
     range.selectNodeContents(document.body);
@@ -107,7 +111,26 @@ async function prependReplyContent(tabId, content, isPlainText = false) {
   const result = await messenger.tabs.executeScript(tabId, {
     code: `(${insert.toString()})(${JSON.stringify(content)}, ${JSON.stringify(isPlainText)})`,
   });
-  if (result.length !== 1 || result[0] !== true) throw new Error("Reply insertion was not confirmed");
+  if (result?.length !== 1 || result[0] !== true) throw new Error("Insertion into the compose editor was not confirmed");
+}
+
+/**
+ * HTML for plain text: a paragraph per blank-line block, <br> for single line breaks. Built as
+ * nodes in an inert document, so the text cannot become markup. Line breaks use <br> rather than
+ * white-space: pre-wrap, which Outlook ignores.
+ */
+function plainTextToHtml(text) {
+  const doc = new DOMParser().parseFromString("", "text/html");
+  const block = doc.createElement("div");
+  for (const paragraph of text.trim().split(/\n\s*\n/)) {
+    const p = doc.createElement("p");
+    paragraph.split("\n").forEach((line, i) => {
+      if (i) p.append(doc.createElement("br"));
+      p.append(line);
+    });
+    block.append(p);
+  }
+  return block.outerHTML;
 }
 
 // Start connection
@@ -614,22 +637,20 @@ async function handleRequest({ method, path, body }) {
     try {
       const original = await messenger.compose.getComposeDetails(tab.id);
       if (replyBody && !original.isPlainText) {
-        const doc = new DOMParser().parseFromString("", "text/html");
-        const intro = doc.createElement("div");
+        let html;
         if (isHTML) {
           // Parse into a separate inert document and import the nodes (no innerHTML).
+          const doc = new DOMParser().parseFromString("", "text/html");
+          const intro = doc.createElement("div");
           const parsed = new DOMParser().parseFromString(replyBody, "text/html");
           for (const node of [...parsed.body.childNodes]) intro.append(doc.importNode(node, true));
+          html = intro.outerHTML;
+        } else {
+          html = plainTextToHtml(replyBody);
         }
-        else for (const paragraph of replyBody.trim().split(/\n\s*\n/)) {
-          const p = doc.createElement("p");
-          p.textContent = paragraph;
-          p.style.whiteSpace = "pre-wrap";
-          intro.append(p);
-        }
-        await prependReplyContent(tab.id, intro.outerHTML);
+        await prependToComposeEditor(tab.id, html, false);
       } else if (replyBody) {
-        await prependReplyContent(tab.id, replyBody + "\n\n", true);
+        await prependToComposeEditor(tab.id, replyBody + "\n\n", true);
       }
       for (const file of replyFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {

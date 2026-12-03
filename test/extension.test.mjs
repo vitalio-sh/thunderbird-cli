@@ -652,8 +652,10 @@ test("reply opens the native reply without replacing its body",
           children: [], style: {}, textContent: '',
           append(node) { this.children.push(node); },
           get outerHTML() {
-            const style = this.style.whiteSpace ? ` style="white-space: ${this.style.whiteSpace};"` : '';
-            return `<${tag}${style}>${escape(this.textContent)}${this.children.map(c => c.outerHTML).join('')}</${tag}>`;
+            if (tag === 'br') return '<br>';
+            const style = Object.entries(this.style).map(([k, v]) => `${k}: ${v};`).join(' ');
+            const children = this.children.map(c => typeof c === 'string' ? escape(c) : c.outerHTML).join('');
+            return `<${tag}${style ? ` style="${style}"` : ''}>${escape(this.textContent)}${children}</${tag}>`;
           },
         }),
       };
@@ -674,7 +676,7 @@ test("reply opens the native reply without replacing its body",
   try {
     for (const [isPlainText, isHTML, body, command, expected] of [
       [true, false, 'First\nSecond', 'insertText', 'First\nSecond\n\n'],
-      [false, false, 'First\nSecond\n\n<&>', 'insertHTML', '<div><p style="white-space: pre-wrap;">First\nSecond</p><p style="white-space: pre-wrap;">&lt;&amp;&gt;</p></div>'],
+      [false, false, 'First\nSecond\n\n<&>', 'insertHTML', '<div><p>First<br>Second</p><p>&lt;&amp;&gt;</p></div>'],
       [false, true, '<b>Answer</b>', 'insertHTML', '<div><b>Answer</b></div>'],
     ]) {
       plain = isPlainText; insertions.length = 0; parsed.length = 0; editorBody.childNodes = [quote];
