@@ -22,7 +22,7 @@ Tested at scale: **22 accounts, 249,000+ messages, 86,000+ unread** — all mana
 
 - 🔐 **Zero credential exposure** — all IMAP/SMTP stays in Thunderbird
 - 🤖 **Claude Desktop ready** — 12 MCP tools, one-line config
-- 📨 **38 CLI commands** — read, search, compose, reply, bulk ops, folder CRUD, attachments
+- 📨 **46 CLI commands** — read, search, compose, reply, bulk ops, folder CRUD, attachments
 - 🛡️ **Safe by default** — compose/reply/forward save as drafts; permanent delete requires `--confirm`
 - 🎯 **Token-optimized** — `--fields` selection, `--compact` mode, `--max-body` truncation
 - 🏠 **Localhost-only** — no cloud, no telemetry, nothing leaves your machine
@@ -122,7 +122,7 @@ Without the skill, the MCP still works. With it, Claude automatically uses the s
 |---|---|
 | **Extension** (`extension/`) | Thunderbird WebExtension. Calls `messenger.*` APIs. 43 route handlers. |
 | **Bridge** (`bridge/`) | Stateless HTTP↔WebSocket proxy daemon. No business logic. |
-| **CLI** (`cli/`) | `tb` command — 38 commands. Thin HTTP client. JSON output. |
+| **CLI** (`cli/`) | `tb` command — 46 commands. Thin HTTP client. JSON output. |
 | **MCP** (`mcp/`) | `tb-mcp` server — 12 curated tools for Claude Desktop. |
 
 Thunderbird is the source of truth. The CLI never caches or stores email data.
@@ -145,7 +145,7 @@ The niche: **you already trust Thunderbird with your credentials and account sta
 | Doc | What's inside |
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Installation, background service, Docker, troubleshooting |
-| [docs/COMMANDS.md](docs/COMMANDS.md) | Full reference for all 38 CLI commands |
+| [docs/COMMANDS.md](docs/COMMANDS.md) | Full reference for all 46 CLI commands |
 | [docs/CLAUDE.md](docs/CLAUDE.md) | AI-agent-focused quick reference + security rules |
 | [skills/thunderbird-cli/SKILL.md](skills/thunderbird-cli/SKILL.md) | **Companion Claude Skill** — recipes, safety defaults, token patterns |
 | [mcp/README.md](mcp/README.md) | Claude Desktop integration guide |

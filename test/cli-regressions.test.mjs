@@ -42,6 +42,8 @@ const server = createServer(async (req, res) => {
   // Default reads from an older add-on still carry the HTML (#53).
   if (req.url === "/messages/8") return reply({ id: 8, parts: { text: "Plain", html: "<p>Plain</p>", attachments: [] } });
   if (req.url === "/messages/9") return reply({ id: 9, parts: { text: "", html: "<p>Only</p>", attachments: [] } });
+  if (["/folders/move", "/folders/mark-all-read", "/messages/display", "/tags/update", "/tags/delete",
+    "/contacts/create", "/contacts/update", "/contacts/delete"].includes(req.url)) return reply({ success: true });
   return reply({ error: `Not found: ${req.method} ${req.url}` });
 });
 await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
@@ -161,6 +163,42 @@ test("forward --inline keeps the note, attachments and draft default", inlineFor
 const listing = await tb("attachable");
 const listed = (listing.json?.data ?? listing.json)?.files?.map((f) => f.name);
 test("attachable lists only regular, visible files", JSON.stringify(listed) === '["report.pdf"]', listing.out);
+
+console.log("\n\x1b[1mFolder, display, tag and contact commands\x1b[0m");
+const sentTo = async (args, path) => {
+  const s = since();
+  const r = await tb(...args);
+  return { r, req: s().find((q) => q.path === path), count: s().length };
+};
+for (const args of [["tag-delete", "$label1"], ["contact-delete", "c1,c2"]]) {
+  const s = since();
+  const r = await tb(...args);
+  test(`${args[0]} without --confirm is refused without a request`, r.code !== 0 && s().length === 0, r.out + r.err);
+}
+let w = await sentTo(["tag-delete", "$label1", "--confirm"], "/tags/delete");
+test("tag-delete --confirm sends the key", w.r.code === 0 && w.req?.body.key === "$label1");
+w = await sentTo(["contact-delete", "c1, c2", "--confirm"], "/contacts/delete");
+test("contact-delete splits comma-separated IDs", w.r.code === 0 && JSON.stringify(w.req?.body.contactIds) === '["c1","c2"]');
+w = await sentTo(["folder-move", "f1", "f2"], "/folders/move");
+test("folder-move sends folder and new parent", w.req?.body.folderId === "f1" && w.req?.body.parentFolderId === "f2");
+w = await sentTo(["folder-mark-read", "f1"], "/folders/mark-all-read");
+test("folder-mark-read sends the folder", w.req?.body.folderId === "f1");
+w = await sentTo(["tag-update", "$label1", "Urgent", "--color", "#FF0000"], "/tags/update");
+test("tag-update sends key, label and color", w.req?.body.key === "$label1" && w.req?.body.tag === "Urgent" && w.req?.body.color === "#FF0000");
+w = await sentTo(["display", "12", "--where", "window"], "/messages/display");
+test("display sends a numeric ID and the location", w.req?.body.messageId === 12 && w.req?.body.where === "window");
+w = await sentTo(["display", "abc"], "/messages/display");
+test("display rejects a bad message ID without a request", w.r.code !== 0 && w.count === 0);
+w = await sentTo(["contact-create", "--email", "a@b.c", "--first", "Ann", "--last", "Lee", "--property", "NickName=Annie", "--book", "pab"], "/contacts/create");
+test("contact-create maps options to Thunderbird properties", w.r.code === 0 && w.req?.body.bookId === "pab" &&
+  JSON.stringify(w.req?.body.properties) === '{"PrimaryEmail":"a@b.c","FirstName":"Ann","LastName":"Lee","NickName":"Annie"}',
+  JSON.stringify(w.req?.body));
+w = await sentTo(["contact-create"], "/contacts/create");
+test("contact-create with no properties is refused without a request", w.r.code !== 0 && w.count === 0);
+w = await sentTo(["contact-update", "c1", "--property", "bad"], "/contacts/update");
+test("contact-update rejects --property without =", w.r.code !== 0 && w.count === 0);
+w = await sentTo(["contact-update", "c1", "--display-name", "Ann L."], "/contacts/update");
+test("contact-update sends the ID and properties", w.req?.body.contactId === "c1" && w.req?.body.properties.DisplayName === "Ann L.");
 
 server.close();
 rmSync(HOME, { recursive: true, force: true });

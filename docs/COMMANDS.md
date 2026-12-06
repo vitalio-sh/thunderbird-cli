@@ -1,6 +1,6 @@
 # CLI Command Reference
 
-All 38 commands in the `tb` CLI. For the quick tour, see the [main README](../README.md). For AI-agent-focused usage, see [CLAUDE.md](CLAUDE.md).
+All 46 commands in the `tb` CLI. For the quick tour, see the [main README](../README.md). For AI-agent-focused usage, see [CLAUDE.md](CLAUDE.md).
 
 ## Global Options
 
@@ -37,6 +37,9 @@ tb folder-info <folderId>                 # folder details with message counts
 tb folder-create <parentFolderId> <name>  # create subfolder
 tb folder-rename <folderId> <newName>     # rename folder
 tb folder-delete <folderId> --confirm     # delete folder (requires --confirm)
+tb folder-move <folderId> <parentFolderId>  # move folder under a new parent
+tb folder-mark-read <folderId>            # mark every unread message read, in one request
+                                          # (bulk mark-read stops at --limit, one request per message)
 ```
 
 ## Stats & Overview
@@ -103,6 +106,8 @@ tb read <messageId> --check-download  # check download state
 
 tb read-batch <id1,id2,id3>           # read multiple messages at once
 tb thread <messageId>                 # full conversation thread
+tb display <messageId>                # open the message in Thunderbird's UI
+tb display <messageId> --where tab    # tab | window (default: the user's preference)
 ```
 
 For HTML-only mail (newsletters, feed items), `parts.text` is converted from the HTML and
@@ -149,7 +154,13 @@ tb tags                               # list available tags
 tb tag <messageId> <tagKey>           # add tag
 tb tag <messageId> <tagKey> --remove  # remove tag
 tb tag-create <key> <label> <color>   # create new tag
+tb tag-update <key> <label> [--color <hex>]  # rename a tag, optionally recolor it
+tb tag-delete <key> --confirm         # delete a tag (requires --confirm)
 ```
+
+Tags and address books are profile-wide, not per account. With [account access](#account-access)
+limited, the tag and contact writes still work while at least one selected account exists, and
+are refused with `ACCESS_DENIED` when the setting is invalid or selects nothing.
 
 ## Compose, Reply, Forward
 
@@ -235,6 +246,13 @@ tb contacts                               # list all contacts
 tb contacts --book <bookId> --limit <n>   # filter by address book
 tb contacts-search <query>                # search contacts
 tb contact <contactId>                    # contact details
+
+tb contact-create --email a@b.c --first Ann --last Lee      # into the first writable book
+tb contact-create --book <bookId> --display-name "Ann Lee"
+tb contact-create --property NickName=Annie                 # any Thunderbird property, repeatable
+tb contact-create --vcard "$(cat ann.vcf)"                  # from a vCard
+tb contact-update <contactId> --last Lee-Smith              # same options; other properties kept
+tb contact-delete <id1,id2> --confirm                       # up to 50 IDs (requires --confirm)
 ```
 
 ## Bulk Operations
@@ -298,6 +316,7 @@ Config file: `~/.config/thunderbird-cli/config.json`
 | `BRIDGE_UNREACHABLE` | Bridge is not running |
 | `EXTENSION_DISCONNECTED` | Thunderbird extension not connected |
 | `TIMEOUT` | Request timed out (30s default) — the result is unknown, not empty |
-| `NOT_FOUND` | Message/folder/account not found |
+| `NOT_FOUND` | Message/folder/account/contact not found |
+| `ACCESS_DENIED` | Profile-wide write refused by the account-access setting |
 | `INVALID_ARGS` | Bad arguments or missing `--confirm` |
 | `THUNDERBIRD_ERROR` | Error from Thunderbird messenger API |

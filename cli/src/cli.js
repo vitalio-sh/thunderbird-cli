@@ -215,6 +215,28 @@ program
     output(data, fmt, getOutputOpts(g));
   }));
 
+// ─── Folder Move ──────────────────────────────────────────────────────
+
+program
+  .command("folder-move <folderId> <parentFolderId>")
+  .description("Move a folder under a new parent folder")
+  .action(run(async (folderId, parentFolderId) => {
+    const g = program.opts();
+    const data = await api("POST", "/folders/move", { folderId, parentFolderId }, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+// ─── Folder Mark Read ─────────────────────────────────────────────────
+
+program
+  .command("folder-mark-read <folderId>")
+  .description("Mark every unread message in a folder as read")
+  .action(run(async (folderId) => {
+    const g = program.opts();
+    const data = await api("POST", "/folders/mark-all-read", { folderId }, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
 // ─── Stats ────────────────────────────────────────────────────────────
 
 program
@@ -374,6 +396,20 @@ program
   .action(run(async (messageId) => {
     const g = program.opts();
     const data = await api("GET", `/messages/${parseMessageId(messageId)}/thread`, null, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+// ─── Display ──────────────────────────────────────────────────────────
+
+program
+  .command("display <messageId>")
+  .description("Open a message in Thunderbird for the user to see")
+  .option("--where <location>", "tab or window (default: the user's Thunderbird preference)")
+  .action(run(async (messageId, opts) => {
+    const g = program.opts();
+    const body = { messageId: parseMessageId(messageId) };
+    if (opts.where) body.where = opts.where;
+    const data = await api("POST", "/messages/display", body, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -543,6 +579,36 @@ program
   .action(run(async (key, label, color) => {
     const g = program.opts();
     const data = await api("POST", "/tags/create", { key, tag: label, color }, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+// ─── Tag Update ───────────────────────────────────────────────────────
+
+program
+  .command("tag-update <key> <label>")
+  .description("Rename a tag, optionally changing its color")
+  .option("--color <hex>", "new color, e.g. #FF0000")
+  .action(run(async (key, label, opts) => {
+    const g = program.opts();
+    const body = { key, tag: label };
+    if (opts.color) body.color = opts.color;
+    const data = await api("POST", "/tags/update", body, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+// ─── Tag Delete ───────────────────────────────────────────────────────
+
+program
+  .command("tag-delete <key>")
+  .description("Delete a tag definition (messages keep the key but appear untagged)")
+  .option("--confirm", "required to confirm deletion")
+  .action(run(async (key, opts) => {
+    const g = program.opts();
+    if (!opts.confirm) {
+      outputError({ message: "Use --confirm to delete", code: "INVALID_ARGS" }, g.format);
+      return;
+    }
+    const data = await api("POST", "/tags/delete", { key }, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
   }));
 
@@ -830,6 +896,78 @@ program
   .action(run(async (contactId) => {
     const g = program.opts();
     const data = await api("GET", `/contacts/${contactId}`, null, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+// ─── Contact Create / Update / Delete ────────────────────────────────
+
+function collectProperty(value, previous = []) {
+  return [...previous, value];
+}
+
+function contactProperties(opts) {
+  const properties = {};
+  if (opts.email) properties.PrimaryEmail = opts.email;
+  if (opts.first) properties.FirstName = opts.first;
+  if (opts.last) properties.LastName = opts.last;
+  if (opts.displayName) properties.DisplayName = opts.displayName;
+  for (const pair of opts.property || []) {
+    const at = pair.indexOf("=");
+    if (at <= 0) {
+      throw Object.assign(new Error(`--property must be NAME=VALUE: ${pair}`), { code: "INVALID_ARGS" });
+    }
+    properties[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  if (opts.vcard) properties.vCard = opts.vcard;
+  if (Object.keys(properties).length === 0) {
+    throw Object.assign(new Error("Give at least one property (--email, --first, --last, --display-name, --property or --vcard)"), { code: "INVALID_ARGS" });
+  }
+  return properties;
+}
+
+function contactOptions(command) {
+  return command
+    .option("--email <address>", "primary email (PrimaryEmail)")
+    .option("--first <name>", "first name (FirstName)")
+    .option("--last <name>", "last name (LastName)")
+    .option("--display-name <name>", "display name (DisplayName)")
+    .option("--property <name=value>", "any other contact property (repeatable)", collectProperty)
+    .option("--vcard <vcard>", "a full vCard string; Thunderbird then ignores the other properties");
+}
+
+contactOptions(program
+  .command("contact-create")
+  .description("Create a contact (in --book, or the first writable address book)")
+  .option("--book <bookId>", "address book ID"))
+  .action(run(async (opts) => {
+    const g = program.opts();
+    const body = { properties: contactProperties(opts) };
+    if (opts.book) body.bookId = opts.book;
+    const data = await api("POST", "/contacts/create", body, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+contactOptions(program
+  .command("contact-update <contactId>")
+  .description("Update the given properties of a contact"))
+  .action(run(async (contactId, opts) => {
+    const g = program.opts();
+    const data = await api("POST", "/contacts/update", { contactId, properties: contactProperties(opts) }, getTimeout(g));
+    output(data, g.format, getOutputOpts(g));
+  }));
+
+program
+  .command("contact-delete <contactIds>")
+  .description("Delete contact(s) (comma-separated IDs, at most 50)")
+  .option("--confirm", "required to confirm deletion")
+  .action(run(async (contactIds, opts) => {
+    const g = program.opts();
+    if (!opts.confirm) {
+      outputError({ message: "Use --confirm to delete", code: "INVALID_ARGS" }, g.format);
+      return;
+    }
+    const ids = contactIds.split(",").map((id) => id.trim()).filter(Boolean);
+    const data = await api("POST", "/contacts/delete", { contactIds: ids }, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
   }));
 

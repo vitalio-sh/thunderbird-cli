@@ -56,6 +56,15 @@ tb folders <accountId>
 tb folder-info <folderId>
 tb folder-create <parentId> "NewFolder"
 tb folder-delete <folderId> --confirm
+tb folder-move <folderId> <newParentId>
+tb folder-mark-read <folderId>
+
+# Tags
+tb tag-update <key> "Label" --color "#FF0000"
+tb tag-delete <key> --confirm
+
+# Show a message to the user in Thunderbird
+tb display <messageId> --where tab
 
 # Bulk operations
 tb bulk mark-read <folderId>
@@ -71,6 +80,9 @@ tb download-status <messageId>        # check: full | headers_only
 # Contacts
 tb contacts-search "john"
 tb contact <contactId>
+tb contact-create --email "john@example.com" --first John --last Doe
+tb contact-update <contactId> --display-name "John D."
+tb contact-delete <contactId> --confirm
 
 # Identities (for --from flag in compose)
 tb identities
@@ -93,7 +105,7 @@ tb stats --compact                               # strip nulls
 - **Folder IDs** look like `account1://INBOX` — get via `tb folders <accountId>`
 - **Identity IDs** look like `id1` — get via `tb identities`, use with `--from`
 - **Compose defaults to draft** — use `--send` to send immediately, `--open` to open in Thunderbird
-- **Destructive operations** (`delete --permanent`, `folder-delete`, `bulk delete`) require `--confirm`
+- **Destructive operations** (`delete --permanent`, `folder-delete`, `tag-delete`, `contact-delete`, `bulk delete`) require `--confirm`
 - **Search excludes junk** by default — use `--include-junk` to override
 - **Relative dates** work in `--since`/`--until`: `7d`, `2w`, `3m`, `1y`, `today`, `yesterday`
 - **Batch operations** — `mark`, `move`, `copy`, `delete`, `archive` all accept comma-separated IDs
