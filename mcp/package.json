@@ -2,7 +2,7 @@
   "name": "thunderbird-cli-mcp",
   "mcpName": "io.github.vitalio-sh/thunderbird-cli",
   "version": "1.3.0",
-  "description": "MCP server that gives Claude Desktop full access to your email through Mozilla Thunderbird. 12 high-level tools: search, read, compose, reply, attachments, folders.",
+  "description": "MCP server that gives Claude Desktop full access to your email through Mozilla Thunderbird. 13 high-level tools: search, read, compose, reply, attachments, folders, contacts.",
   "type": "module",
   "bin": {
     "tb-mcp": "./src/server.js"

@@ -12,7 +12,7 @@ Four published artifacts, one architecture:
 |---|---|---|
 | `thunderbird-cli` | `tb` CLI (38 commands) | `cli/` → npm: `thunderbird-cli` |
 | `thunderbird-cli-bridge` | Stateless HTTP↔WS proxy daemon | `bridge/` → npm: `thunderbird-cli-bridge` |
-| `thunderbird-cli-mcp` | MCP server (12 tools for Claude Desktop) | `mcp/` → npm: `thunderbird-cli-mcp` |
+| `thunderbird-cli-mcp` | MCP server (13 tools for Claude Desktop) | `mcp/` → npm: `thunderbird-cli-mcp` |
 | Thunderbird WebExtension | WS client inside Thunderbird | `extension/` → XPI distributed via addons.thunderbird.net (no embedded signature) |
 
 ```

@@ -21,6 +21,7 @@ const WS_PORT = 19801;
 
 const updates = [];
 const composeBodies = [];
+const contactRequests = [];
 let passed = 0,
   failed = 0;
 const failures = [];
@@ -39,6 +40,12 @@ function handle({ method, path, body }) {
         rootFolder: { id: "rf", name: "" },
       },
     ];
+  if (path === "/contacts/search" && method === "POST") {
+    contactRequests.push(body);
+    return [{ id: "c1", name: "John Doe", email: "john@example.com", book: "Personal" }];
+  }
+  if (path === "/contacts/c1" && method === "GET")
+    return { id: "c1", properties: { DisplayName: "John Doe", PrimaryEmail: "john@example.com" } };
   if (path?.match(/^\/accounts\/[^/]+\/folders$/))
     return [
       {
@@ -340,12 +347,12 @@ await client.initialize();
 
 console.log("\x1b[1mProtocol\x1b[0m");
 const toolList = await client.listTools();
-test("tools/list returns 12 tools", toolList, (r) => Array.isArray(r) && r.length === 12);
+test("tools/list returns 13 tools", toolList, (r) => Array.isArray(r) && r.length === 13);
 test("each tool has name+description+inputSchema", toolList, (r) =>
   r.every((t) => t.name && t.description && t.inputSchema)
 );
 
-console.log("\n\x1b[1mTools (12)\x1b[0m");
+console.log("\n\x1b[1mTools (13)\x1b[0m");
 
 test("email_stats", await client.callTool("email_stats", {}), (r) => r.totalAccounts === 1);
 test(
@@ -630,6 +637,39 @@ test(
   "email_folders sync",
   await client.callTool("email_folders", { operation: "sync" }),
   (r) => r.success
+);
+
+contactRequests.length = 0;
+test(
+  "email_contacts search sends query, book and default limit",
+  await client.callTool("email_contacts", { operation: "search", query: "john", book: "Personal" }),
+  (r) => r[0]?.email === "john@example.com" && contactRequests[0]?.query === "john" &&
+    contactRequests[0]?.book === "Personal" && contactRequests[0]?.limit === 50
+);
+test(
+  "email_contacts list sends no query and the given limit",
+  await client.callTool("email_contacts", { operation: "list", limit: 20 }),
+  (r) => Array.isArray(r) && !("query" in contactRequests[1]) && contactRequests[1]?.limit === 20
+);
+test(
+  "email_contacts limit above 500 is refused",
+  await client.callTool("email_contacts", { operation: "list", limit: 10000 }),
+  (r) => r.code === "INVALID_ARGS" && contactRequests.length === 2
+);
+test(
+  "email_contacts get",
+  await client.callTool("email_contacts", { operation: "get", contactId: "c1" }),
+  (r) => r.properties?.PrimaryEmail === "john@example.com"
+);
+test(
+  "email_contacts search without query is refused",
+  await client.callTool("email_contacts", { operation: "search" }),
+  (r) => r.error?.includes("query required") && contactRequests.length === 2
+);
+test(
+  "email_contacts get rejects a path-like contactId",
+  await client.callTool("email_contacts", { operation: "get", contactId: "../compose" }),
+  (r) => /Invalid contactId/.test(r.error ?? JSON.stringify(r))
 );
 
 console.log("\n\x1b[1mError handling\x1b[0m");

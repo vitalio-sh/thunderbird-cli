@@ -689,4 +689,41 @@ export const tools = [
       return { error: `Unknown operation: ${args.operation}` };
     },
   },
+
+  // ─── 13. Contacts ──────────────────────────────────────────────
+  {
+    name: "email_contacts",
+    description:
+      "Read the Thunderbird address books (read-only). 'search' matches name or email (case-insensitive substring), 'list' returns contacts without filtering, both as {id, name, email, book}; 'get' returns every stored property of one contact. Use it to resolve a person's address before email_compose.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        operation: {
+          type: "string",
+          enum: ["list", "search", "get"],
+          description: "list / search contacts, or get one by contactId",
+        },
+        query: { type: "string", description: "Required for 'search': part of a name or email address" },
+        book: { type: "string", description: "Only this address book (ID or name)" },
+        limit: { type: "integer", minimum: 1, maximum: 500, description: "Max contacts for list/search (default 50)" },
+        contactId: { type: "string", description: "Required for 'get' — from list or search" },
+      },
+      required: ["operation"],
+    },
+    handler: async (args, api) => {
+      if (args.operation === "list" || args.operation === "search") {
+        if (args.operation === "search" && !args.query) return { error: "query required for search" };
+        const limit = Number.isInteger(args.limit) && args.limit > 0 ? Math.min(args.limit, 500) : 50;
+        const body = { limit };
+        if (args.operation === "search") body.query = String(args.query);
+        if (args.book) body.book = String(args.book);
+        return await api("POST", "/contacts/search", body);
+      }
+      if (args.operation === "get") {
+        if (!args.contactId) return { error: "contactId required for get" };
+        return await api("GET", `/contacts/${pathSegment(args.contactId, "contactId")}`);
+      }
+      return { error: `Unknown operation: ${args.operation}` };
+    },
+  },
 ];

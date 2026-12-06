@@ -11,7 +11,7 @@ Part of the [thunderbird-cli](https://github.com/vitalio-sh/thunderbird-cli) pro
 
 ## What it does
 
-Exposes 12 email management tools to Claude Desktop:
+Exposes 13 email management tools to Claude Desktop:
 
 | Tool | Description |
 |---|---|
@@ -27,6 +27,7 @@ Exposes 12 email management tools to Claude Desktop:
 | `email_archive` | Archive, move, or delete messages |
 | `email_attachments` | List + download attachments (base64) |
 | `email_folders` | List folders, get info, trigger sync |
+| `email_contacts` | Search, list, or get address-book contacts (read-only) |
 
 **Safe defaults:** compose/reply/forward all default to **draft mode**. Claude must explicitly pass `mode: "send"` to actually send anything. Permanent delete requires `confirm: true`.
 
@@ -179,6 +180,8 @@ Once configured, try these in Claude Desktop:
 > "List all attachments on message 245 and download the PDF"
 
 > "Mark all messages from noreply@github.com in my inbox as read"
+
+> "What's Anna's email address? Draft her a note about Friday"
 
 ## Safety
 

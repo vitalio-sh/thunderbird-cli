@@ -38,7 +38,7 @@ Equivalent to `tb health` — returns account count and bridge status. If it err
 - **EXTENSION_DISCONNECTED** — open Thunderbird. The WebExtension auto-connects within 3s of Thunderbird being open.
 - **NOT_FOUND** on account/folder — the user hasn't added that account to Thunderbird yet.
 
-## The 12 MCP tools
+## The 13 MCP tools
 
 Use these; don't reach for the 38-command CLI unless the user explicitly asks for a bulk operation not covered here.
 
@@ -56,6 +56,7 @@ Use these; don't reach for the 38-command CLI unless the user explicitly asks fo
 | `email_archive` | `operation: archive / move / delete`. `delete` requires `permanent` + `confirm` | ⚠️ confirm for permanent |
 | `email_attachments` | List attachments, or download one (single or `--all`) | ✅ read-only |
 | `email_folders` | List folders, get folder info (`sync` is unsupported) | ✅ read-only |
+| `email_contacts` | Search address books by name or email, list contacts, or get one contact's properties | ✅ read-only |
 
 ## Core patterns — always apply these
 
