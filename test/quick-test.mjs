@@ -49,6 +49,14 @@ function handle({ method, path, body }) {
   if (path === "/recent") return { messages: [], total: 0, since: new Date().toISOString() };
   if (path === "/contacts/search") return [{ id: "c1", name: "John", email: "j@e.com" }];
   if (path === "/contacts" && method === "GET") return [{ id: "c1", name: "John", email: "j@e.com", book: "P" }];
+  if (path === "/contacts/create") return { success: true, bookId: body?.bookId ?? "ab1", contact: { id: "c2", properties: body?.properties } };
+  if (path === "/contacts/update") return { success: true, contact: { id: body?.contactId, properties: body?.properties } };
+  if (path === "/contacts/delete") return { success: true, deleted: (body?.contactIds || []).length };
+  if (path === "/tags/update") return { success: true, ...body };
+  if (path === "/tags/delete") return { success: true, key: body?.key };
+  if (path === "/folders/move") return { success: true, folder: { id: body?.folderId }, parentFolderId: body?.parentFolderId };
+  if (path === "/folders/mark-all-read") return { success: true, folderId: body?.folderId, markedRead: 3 };
+  if (path === "/messages/display") return { success: true, messageId: body?.messageId, where: body?.where ?? null, tabId: 7 };
   if (path?.match(/^\/contacts\/[^/]+$/)) return { id: "c1", properties: { DisplayName: "John" } };
   if (path === "/sync") return { success: true, synced: body?.all ? "all" : body?.folderId };
   if (path === "/sync/status") return { folderId: body?.folderId, totalMessages: 50, unread: 5 };
@@ -137,6 +145,8 @@ test("POST /folders/info", await httpCall("POST", "/folders/info", { folderId: "
 test("POST /folders/create", await httpCall("POST", "/folders/create", { parentFolderId: "f1", name: "New" }), r => r.success);
 test("POST /folders/rename", await httpCall("POST", "/folders/rename", { folderId: "f1", newName: "X" }), r => r.success);
 test("POST /folders/delete", await httpCall("POST", "/folders/delete", { folderId: "f1" }), r => r.success);
+test("POST /folders/move", await httpCall("POST", "/folders/move", { folderId: "f1", parentFolderId: "f2" }), r => r.success && r.parentFolderId === "f2");
+test("POST /folders/mark-all-read", await httpCall("POST", "/folders/mark-all-read", { folderId: "f1" }), r => r.success && r.markedRead === 3);
 
 console.log("\n\x1b[1mSearch & List\x1b[0m");
 test("POST /messages/search", await httpCall("POST", "/messages/search", { query: "test", limit: 25 }), r => r.messages?.length >= 0);
@@ -161,10 +171,13 @@ test("POST /messages/delete", await httpCall("POST", "/messages/delete", { messa
 test("POST /messages/archive", await httpCall("POST", "/messages/archive", { messageIds: [1, 2] }), r => r.success && r.archived === 2);
 test("POST /messages/update", await httpCall("POST", "/messages/update", { messageId: 1, read: true }), r => r.success);
 test("POST /messages/fetch", await httpCall("POST", "/messages/fetch", { messageId: 1 }), r => r.downloaded);
+test("POST /messages/display", await httpCall("POST", "/messages/display", { messageId: 1, where: "tab" }), r => r.success && r.where === "tab");
 
 console.log("\n\x1b[1mTags\x1b[0m");
 test("GET /tags", await httpCall("GET", "/tags"), r => Array.isArray(r));
 test("POST /tags/create", await httpCall("POST", "/tags/create", { key: "k", tag: "T", color: "#FFF" }), r => r.success);
+test("POST /tags/update", await httpCall("POST", "/tags/update", { key: "k", tag: "T2" }), r => r.success && r.tag === "T2");
+test("POST /tags/delete", await httpCall("POST", "/tags/delete", { key: "k" }), r => r.success && r.key === "k");
 
 console.log("\n\x1b[1mCompose\x1b[0m");
 test("POST /compose draft", await httpCall("POST", "/compose", { to: "a@b", subject: "T", body: "Hi" }), r => r.success && r.action === "draft_saved");
@@ -182,6 +195,9 @@ console.log("\n\x1b[1mContacts\x1b[0m");
 test("GET /contacts", await httpCall("GET", "/contacts"), r => Array.isArray(r));
 test("POST /contacts/search", await httpCall("POST", "/contacts/search", { query: "john" }), r => Array.isArray(r));
 test("GET /contacts/c1", await httpCall("GET", "/contacts/c1"), r => r.id === "c1");
+test("POST /contacts/create", await httpCall("POST", "/contacts/create", { properties: { PrimaryEmail: "x@y.z" } }), r => r.success && r.contact?.id === "c2");
+test("POST /contacts/update", await httpCall("POST", "/contacts/update", { contactId: "c1", properties: { FirstName: "J" } }), r => r.success && r.contact?.id === "c1");
+test("POST /contacts/delete", await httpCall("POST", "/contacts/delete", { contactIds: ["c1", "c2"] }), r => r.success && r.deleted === 2);
 
 console.log("\n\x1b[1mSync\x1b[0m");
 test("POST /sync", await httpCall("POST", "/sync", { all: true }), r => r.success);

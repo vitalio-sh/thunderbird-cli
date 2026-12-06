@@ -14,6 +14,8 @@ const RECONNECT_MAX_MS = 15000;
 // Max per-message operations (each one or two messenger.* calls) in flight across all requests.
 const IPC_CONCURRENCY = 8;
 const BASE64_CHUNK_SIZE = 0x8000;
+const MARK_ALL_READ_BATCH_SIZE = 50;
+const CONTACT_DELETE_LIMIT = 50;
 
 let ws = null;
 let reconnectTimer = null;
@@ -270,6 +272,38 @@ async function handleRequest({ method, path, body }) {
     return { success: true };
   }
 
+  if (path === "/folders/move" && method === "POST") {
+    const { folderId, parentFolderId } = body || {};
+    requireNonEmptyString(folderId, "folderId");
+    requireNonEmptyString(parentFolderId, "parentFolderId");
+    if (folderId === parentFolderId) throw invalidArgs("folderId and parentFolderId must differ");
+    const folder = await getVisibleFolder(folderId, canSee);
+    const parent = await getVisibleFolder(parentFolderId, canSee);
+    if (folder.isRoot) throw invalidArgs("an account root folder cannot be moved");
+    const moved = await messenger.folders.move(folder, parent);
+    return {
+      success: true,
+      folder: { id: moved.id, name: moved.name, path: moved.path, accountId: moved.accountId },
+      parentFolderId: parent.id,
+    };
+  }
+
+  if (path === "/folders/mark-all-read" && method === "POST") {
+    const { folderId } = body || {};
+    requireNonEmptyString(folderId, "folderId");
+    const folder = await getVisibleFolder(folderId, canSee);
+    // There is no native folder-level mark-all-read WebExtension API. List unread messages,
+    // then update them in bounded batches through the per-message messages.update API.
+    const unread = await collectMessages(
+      () => messenger.messages.list(folder), Infinity, { unreadOnly: true }
+    );
+    for (let offset = 0; offset < unread.messages.length; offset += MARK_ALL_READ_BATCH_SIZE) {
+      const batch = unread.messages.slice(offset, offset + MARK_ALL_READ_BATCH_SIZE).map((m) => m.id);
+      await mapWithIpcLimit(batch, (id) => messenger.messages.update(id, { read: true }));
+    }
+    return { success: true, folderId: folder.id, markedRead: unread.messages.length };
+  }
+
   // ─── Search ─────────────────────────────────────────────────────
 
   const visibleMsg = (m) => canSee(m.folder?.accountId);
@@ -441,6 +475,19 @@ async function handleRequest({ method, path, body }) {
     return { success: true };
   }
 
+  if (path === "/messages/display" && method === "POST") {
+    const { messageId, where } = body || {};
+    if (!Number.isSafeInteger(messageId) || messageId <= 0) {
+      throw invalidArgs("messageId must be a positive integer");
+    }
+    if (where !== undefined && where !== "tab" && where !== "window") {
+      throw invalidArgs('where must be "tab" or "window" (omit it to follow the user\'s preference)');
+    }
+    const msg = await getVisibleMessage(messageId, canSee);
+    const opened = await messenger.messageDisplay.open({ messageId: msg.id, ...(where ? { location: where } : {}) });
+    return { success: true, messageId: msg.id, where: where ?? null, tabId: opened?.id ?? null };
+  }
+
   // ─── Message sub-routes (order matters: specific before generic) ─
 
   // Raw message
@@ -587,6 +634,28 @@ async function handleRequest({ method, path, body }) {
     const { key, tag, color } = body || {};
     await messenger.messages.createTag(key, tag, color);
     return { success: true, key, tag, color };
+  }
+
+  if (path === "/tags/update" && method === "POST") {
+    const { key, tag, color } = body || {};
+    requireNonEmptyString(key, "key");
+    requireNonEmptyString(tag, "tag");
+    if (color !== undefined) requireNonEmptyString(color, "color");
+    assertProfileMutationAccess(access, canSee);
+    const props = { tag, ...(color !== undefined ? { color } : {}) };
+    // messages.tags.update (TB 121+) replaces the deprecated messages.updateTag.
+    if (messenger.messages.tags?.update) await messenger.messages.tags.update(key, props);
+    else await messenger.messages.updateTag(key, props);
+    return { success: true, key, tag, ...(color !== undefined ? { color } : {}) };
+  }
+
+  if (path === "/tags/delete" && method === "POST") {
+    const { key } = body || {};
+    requireNonEmptyString(key, "key");
+    assertProfileMutationAccess(access, canSee);
+    if (messenger.messages.tags?.delete) await messenger.messages.tags.delete(key);
+    else await messenger.messages.deleteTag(key);
+    return { success: true, key };
   }
 
   // ─── Compose ────────────────────────────────────────────────────
@@ -807,6 +876,46 @@ async function handleRequest({ method, path, body }) {
     return all;
   }
 
+  if (path === "/contacts/create" && method === "POST") {
+    const { bookId, properties } = body || {};
+    if (bookId !== undefined) requireNonEmptyString(bookId, "bookId");
+    validateContactProperties(properties);
+    assertProfileMutationAccess(access, canSee);
+    const book = await resolveWritableAddressBook(bookId);
+    const contactId = await messenger.contacts.create(book.id, properties);
+    const contact = await messenger.contacts.get(contactId);
+    return {
+      success: true,
+      bookId: book.id,
+      contact: { id: contact.id, properties: contact.properties },
+    };
+  }
+
+  if (path === "/contacts/update" && method === "POST") {
+    const { contactId, properties } = body || {};
+    requireNonEmptyString(contactId, "contactId");
+    validateContactProperties(properties);
+    assertProfileMutationAccess(access, canSee);
+    let existing = null;
+    try { existing = await messenger.contacts.get(contactId); } catch { /* treated as missing */ }
+    if (!existing) throw Object.assign(new Error("Contact not found"), { code: "NOT_FOUND" });
+    await messenger.contacts.update(contactId, properties);
+    const contact = await messenger.contacts.get(contactId);
+    return { success: true, contact: { id: contact.id, properties: contact.properties } };
+  }
+
+  if (path === "/contacts/delete" && method === "POST") {
+    const { contactIds } = body || {};
+    if (!Array.isArray(contactIds) || contactIds.length < 1 || contactIds.length > CONTACT_DELETE_LIMIT) {
+      throw invalidArgs(`contactIds must contain between 1 and ${CONTACT_DELETE_LIMIT} IDs`);
+    }
+    contactIds.forEach((id) => requireNonEmptyString(id, "contactId"));
+    if (new Set(contactIds).size !== contactIds.length) throw invalidArgs("contactIds must be unique");
+    assertProfileMutationAccess(access, canSee);
+    await mapWithIpcLimit(contactIds, (id) => messenger.contacts.delete(id));
+    return { success: true, deleted: contactIds.length };
+  }
+
   // ─── Contact by ID ─────────────────────────────────────────────
 
   const contactMatch = path.match(/^\/contacts\/([^/]+)$/);
@@ -916,6 +1025,69 @@ async function defaultVisibleIdentity(canSee) {
     if (canSee(account.id) && account.identities?.length) return account.identities[0].id;
   }
   throw Object.assign(new Error("No sender identity in the accounts this add-on may use"), { code: "NOT_FOUND" });
+}
+
+function requireNonEmptyString(value, name) {
+  if (typeof value !== "string" || !value.trim()) throw invalidArgs(`${name} must be a non-empty string`);
+}
+
+function validateContactProperties(properties) {
+  if (!properties || typeof properties !== "object" || Array.isArray(properties) ||
+      Object.keys(properties).length === 0) {
+    throw invalidArgs("properties must be a non-empty object of contact string properties");
+  }
+  for (const [key, value] of Object.entries(properties)) {
+    if (!key.trim() || typeof value !== "string") {
+      throw invalidArgs("contact property names must be non-empty and values must be strings");
+    }
+  }
+}
+
+/**
+ * AddressBookNode and ContactNode have no accountId, and message tags are also profile-wide.
+ * Match the vendor's existing profile-wide contact/tag visibility, but fail closed when account
+ * settings are invalid or select no accounts; Thunderbird offers no narrower mapping to canSee.
+ */
+function assertProfileMutationAccess(access, canSee) {
+  if (access.mode === "invalid" ||
+      (access.accounts && ![...access.accounts].some((accountId) => canSee(accountId)))) {
+    throw Object.assign(new Error("No visible account is available for this profile-wide operation"), {
+      code: "ACCESS_DENIED",
+    });
+  }
+}
+
+/** Thunderbird has no default-book getter: its first writable top-level book is the primary one. */
+async function resolveWritableAddressBook(bookId) {
+  const books = await messenger.addressBooks.list();
+  const book = bookId === undefined
+    ? books.find((candidate) => !candidate.readOnly)
+    : books.find((candidate) => candidate.id === bookId);
+  if (!book) {
+    throw Object.assign(new Error(bookId === undefined ? "No writable address book found" : "Address book not found"), {
+      code: "NOT_FOUND",
+    });
+  }
+  if (book.readOnly) throw invalidArgs("address book is read-only");
+  return book;
+}
+
+async function getVisibleFolder(folderId, canSee) {
+  let folder = null;
+  try { folder = await messenger.folders.get(folderId, false); } catch { /* treated as missing */ }
+  if (!folder || !canSee(folder.accountId)) {
+    throw Object.assign(new Error("Folder not found"), { code: "NOT_FOUND" });
+  }
+  return folder;
+}
+
+async function getVisibleMessage(messageId, canSee) {
+  let msg = null;
+  try { msg = await messenger.messages.get(messageId); } catch { /* treated as missing */ }
+  if (!msg || !canSee(msg.folder?.accountId)) {
+    throw Object.assign(new Error(`Message ${messageId} not found`), { code: "NOT_FOUND" });
+  }
+  return msg;
 }
 
 /**

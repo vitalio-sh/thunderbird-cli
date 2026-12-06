@@ -1055,6 +1055,104 @@ test("if conversion fails, the default read keeps the HTML",
 delete ctx.DOMParser;
 store.delete(950); store.delete(951);
 
+// ─── Folder move, mark-all-read, display, tags, contacts ───────────
+
+console.log("\n\x1b[1mFolder, display, tag and contact writes\x1b[0m");
+const writes = [];
+const errOf = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
+messenger.folders.move = async (src, dst) => { writes.push({ op: "move", src: src.id, dst: dst.id }); return { ...src, path: `/x/${src.id}` }; };
+messenger.messageDisplay = { open: async (props) => { writes.push({ op: "display", props }); return { id: 42 }; } };
+messenger.messages.updateTag = async (key, props) => { writes.push({ op: "updateTag", key, props }); };
+messenger.messages.deleteTag = async (key) => { writes.push({ op: "deleteTag", key }); };
+const books = [{ id: "ro", readOnly: true }, { id: "pab", readOnly: false }];
+const contactsDb = new Map([["c1", { id: "c1", properties: { PrimaryEmail: "c1@example.org" } }]]);
+messenger.addressBooks = { list: async () => books };
+messenger.contacts = {
+  create: async (parentId, properties) => { writes.push({ op: "create", parentId, properties }); contactsDb.set("c9", { id: "c9", properties }); return "c9"; },
+  get: async (id) => { if (!contactsDb.has(id)) throw new Error("no contact"); return contactsDb.get(id); },
+  update: async (id, properties) => { writes.push({ op: "update", id, properties }); contactsDb.get(id).properties = { ...contactsDb.get(id).properties, ...properties }; },
+  delete: async (id) => { writes.push({ op: "delete", id }); },
+};
+
+const moved = await handle("POST", "/folders/move", { folderId: "f1", parentFolderId: "f2" });
+test("folder move passes both folders", writes.at(-1)?.op === "move" && writes.at(-1).src === "f1" && writes.at(-1).dst === "f2" && moved.parentFolderId === "f2");
+storageData.accountAccess = { mode: "selected", accounts: ["acct1", "account1"] };
+test("folder move into a hidden-account folder → NOT_FOUND",
+  (await errOf(() => handle("POST", "/folders/move", { folderId: "f1", parentFolderId: "hidden-x" })))?.code === "NOT_FOUND");
+test("mark-all-read on a hidden-account folder → NOT_FOUND",
+  (await errOf(() => handle("POST", "/folders/mark-all-read", { folderId: "hidden-inbox" })))?.code === "NOT_FOUND");
+storageData.accountAccess = undefined;
+test("folder move onto itself → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/folders/move", { folderId: "f1", parentFolderId: "f1" })))?.code === "INVALID_ARGS");
+
+const savedStore = new Map(store);
+store.clear();
+for (let i = 1; i <= 60; i++) store.set(800 + i, { header: header(800 + i, { read: i > 55 }) });
+calls.update.length = 0;
+const marked = await handle("POST", "/folders/mark-all-read", { folderId: "f1" });
+test("mark-all-read updates only unread messages", marked.markedRead === 55 && calls.update.length === 55 &&
+  calls.update.every((u) => u.props.read === true && u.id <= 855), `marked=${marked.markedRead} updates=${calls.update.length}`);
+
+const shown = await handle("POST", "/messages/display", { messageId: 801, where: "window" });
+test("display opens the message where asked", writes.at(-1)?.props.messageId === 801 && writes.at(-1).props.location === "window" && shown.tabId === 42);
+await handle("POST", "/messages/display", { messageId: 801 });
+test("display without where leaves location to the user's preference", !("location" in writes.at(-1).props));
+test("display with an unknown location → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/messages/display", { messageId: 801, where: "popup" })))?.code === "INVALID_ARGS");
+test("display of a missing message → NOT_FOUND",
+  (await errOf(() => handle("POST", "/messages/display", { messageId: 999 })))?.code === "NOT_FOUND");
+store.clear();
+for (const [k, v] of savedStore) store.set(k, v);
+
+await handle("POST", "/tags/update", { key: "$label1", tag: "Urgent" });
+test("tag update without color sends only the label (deprecated API)", writes.at(-1)?.op === "updateTag" && JSON.stringify(writes.at(-1).props) === '{"tag":"Urgent"}');
+messenger.messages.tags = {
+  update: async (key, props) => { writes.push({ op: "tags.update", key, props }); },
+  delete: async (key) => { writes.push({ op: "tags.delete", key }); },
+};
+await handle("POST", "/tags/update", { key: "$label1", tag: "Urgent", color: "#FF0000" });
+test("tag update prefers messages.tags.update when present", writes.at(-1)?.op === "tags.update" && writes.at(-1).props.color === "#FF0000");
+await handle("POST", "/tags/delete", { key: "$label1" });
+test("tag delete prefers messages.tags.delete when present", writes.at(-1)?.op === "tags.delete" && writes.at(-1).key === "$label1");
+delete messenger.messages.tags;
+await handle("POST", "/tags/delete", { key: "$label2" });
+test("tag delete falls back to deleteTag", writes.at(-1)?.op === "deleteTag" && writes.at(-1).key === "$label2");
+test("tag delete without key → INVALID_ARGS", (await errOf(() => handle("POST", "/tags/delete", {})))?.code === "INVALID_ARGS");
+
+const created = await handle("POST", "/contacts/create", { properties: { PrimaryEmail: "new@example.org", FirstName: "New" } });
+test("contact create uses the first writable book and the (parentId, properties) form",
+  writes.at(-1)?.op === "create" && writes.at(-1).parentId === "pab" && created.contact.id === "c9" && created.contact.properties.FirstName === "New");
+test("contact create in a read-only book → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/contacts/create", { bookId: "ro", properties: { FirstName: "X" } })))?.code === "INVALID_ARGS");
+test("contact create in an unknown book → NOT_FOUND",
+  (await errOf(() => handle("POST", "/contacts/create", { bookId: "nope", properties: { FirstName: "X" } })))?.code === "NOT_FOUND");
+test("contact create with non-string values → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/contacts/create", { properties: { FirstName: 1 } })))?.code === "INVALID_ARGS");
+const updated = await handle("POST", "/contacts/update", { contactId: "c1", properties: { LastName: "Doe" } });
+test("contact update returns the stored contact", writes.at(-1)?.op === "update" && updated.contact.properties.LastName === "Doe" &&
+  updated.contact.properties.PrimaryEmail === "c1@example.org");
+test("contact update of a missing contact → NOT_FOUND",
+  (await errOf(() => handle("POST", "/contacts/update", { contactId: "zz", properties: { LastName: "X" } })))?.code === "NOT_FOUND");
+const deleted = await handle("POST", "/contacts/delete", { contactIds: ["c1", "c9"] });
+test("contact delete removes each ID", deleted.deleted === 2 && writes.filter((w) => w.op === "delete").length === 2);
+test("contact delete with duplicates → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/contacts/delete", { contactIds: ["c1", "c1"] })))?.code === "INVALID_ARGS");
+test("contact delete over the limit → INVALID_ARGS",
+  (await errOf(() => handle("POST", "/contacts/delete", { contactIds: Array.from({ length: 51 }, (_, i) => `c${i}`) })))?.code === "INVALID_ARGS");
+
+const writesBefore = writes.length;
+storageData.accountAccess = { mode: "selected", accounts: "acct1" }; // malformed → invalid
+for (const [path, body] of [["/tags/update", { key: "k", tag: "T" }], ["/tags/delete", { key: "k" }],
+  ["/contacts/create", { properties: { FirstName: "X" } }], ["/contacts/update", { contactId: "c1", properties: { FirstName: "X" } }],
+  ["/contacts/delete", { contactIds: ["c1"] }]]) {
+  test(`${path} with invalid account settings → ACCESS_DENIED`, (await errOf(() => handle("POST", path, body)))?.code === "ACCESS_DENIED");
+}
+storageData.accountAccess = { mode: "selected", accounts: [] };
+test("profile-wide writes refused when no account is selected",
+  (await errOf(() => handle("POST", "/tags/delete", { key: "k" })))?.code === "ACCESS_DENIED");
+storageData.accountAccess = undefined;
+test("refused writes reach no messenger API", writes.length === writesBefore);
+
 // ─── Attachment ─────────────────────────────────────────────────────
 
 console.log("\n\x1b[1mAttachment\x1b[0m");
