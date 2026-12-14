@@ -15,6 +15,12 @@ const RECONNECT_MAX_MS = 15000;
 const IPC_CONCURRENCY = 8;
 const BASE64_CHUNK_SIZE = 0x8000;
 
+// Includes the destinations of CLI operations that expand into several API calls.
+const MAILBOX_WRITES = new Set([
+  "/messages/archive", "/messages/move", "/messages/copy", "/messages/delete", "/messages/update",
+  "/bulk/delete", "/bulk/tag", "/tags/create", "/folders/create", "/folders/rename", "/folders/delete",
+]);
+
 let ws = null;
 let reconnectTimer = null;
 let reconnectDelay = RECONNECT_BASE_MS;
@@ -150,12 +156,6 @@ if (typeof messenger !== "undefined" && messenger.idle?.onStateChanged) {
 }
 
 // ─── Request Router ─────────────────────────────────────────────────
-
-// Includes the destinations of CLI operations that expand into several API calls.
-const MAILBOX_WRITES = new Set([
-  "/messages/archive", "/messages/move", "/messages/copy", "/messages/delete", "/messages/update",
-  "/bulk/delete", "/bulk/tag", "/tags/create", "/folders/create", "/folders/rename", "/folders/delete",
-]);
 
 async function handleRequest({ method, path, body }) {
   if (body != null) {

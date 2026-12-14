@@ -2,6 +2,7 @@
 
 async function render() {
   const access = await loadAccountAccess();
+  document.getElementById("blockMailboxWrites").checked = await mailboxWritesBlocked();
   const accounts = await messenger.accounts.list(false);
   const mode = access.mode === "all" ? "all" : "selected";
   document.querySelector(`input[name=mode][value=${mode}]`).checked = true;
@@ -18,7 +19,6 @@ async function render() {
     box.append(label);
   }
   document.getElementById("allowSend").checked = (await loadSendPolicy()).allowSend;
-  document.getElementById("blockMailboxWrites").checked = await mailboxWritesBlocked();
   if (access.mode === "invalid") {
     setStatus("The saved setting was unreadable, so all accounts were blocked. Choose and save again.");
   }
