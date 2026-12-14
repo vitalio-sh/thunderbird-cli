@@ -15,6 +15,12 @@ const RECONNECT_MAX_MS = 15000;
 const IPC_CONCURRENCY = 8;
 const BASE64_CHUNK_SIZE = 0x8000;
 
+// Includes the destinations of CLI operations that expand into several API calls.
+const MAILBOX_WRITES = new Set([
+  "/messages/archive", "/messages/move", "/messages/copy", "/messages/delete", "/messages/update",
+  "/bulk/delete", "/bulk/tag", "/tags/create", "/folders/create", "/folders/rename", "/folders/delete",
+]);
+
 let ws = null;
 let reconnectTimer = null;
 let reconnectDelay = RECONNECT_BASE_MS;
@@ -165,6 +171,12 @@ async function handleRequest({ method, path, body }) {
     }
   }
 
+  if (method === "POST" && MAILBOX_WRITES.has(path) && await mailboxWritesBlocked()) {
+    throw Object.assign(new Error("Mailbox changes are blocked in the Thunderbird AI Bridge options."), {
+      code: "MAILBOX_WRITES_BLOCKED",
+    });
+  }
+
   // ─── Account access (#18) ───────────────────────────────────────
   // Accounts outside the user's selection are invisible: anything addressed in them is "not found".
   const access = await loadAccountAccess();
@@ -179,7 +191,8 @@ async function handleRequest({ method, path, body }) {
     ), { code: "SEND_DISABLED" });
   }
   if (path === "/access" && method === "GET") {
-    return { mode: access.mode, accounts: access.accounts ? [...access.accounts] : "all", sendAllowed: sendPolicy.allowSend };
+    return { mode: access.mode, accounts: access.accounts ? [...access.accounts] : "all",
+      sendAllowed: sendPolicy.allowSend, mailboxWritesBlocked: await mailboxWritesBlocked() };
   }
 
   // Health

@@ -2,6 +2,7 @@
 
 async function render() {
   const access = await loadAccountAccess();
+  document.getElementById("blockMailboxWrites").checked = await mailboxWritesBlocked();
   const accounts = await messenger.accounts.list(false);
   const mode = access.mode === "all" ? "all" : "selected";
   document.querySelector(`input[name=mode][value=${mode}]`).checked = true;
@@ -49,6 +50,7 @@ async function save() {
   await messenger.storage.local.set({
     [ACCOUNT_ACCESS_KEY]: value,
     [SEND_POLICY_KEY]: { allowSend: document.getElementById("allowSend").checked },
+    [BLOCK_MAILBOX_WRITES_KEY]: document.getElementById("blockMailboxWrites").checked,
   });
   setStatus("Saved. Applies to the next request.");
 }

@@ -957,6 +957,34 @@ test("user-enabled sending works", sentOk.action === "sent");
 test("access route reports sendAllowed", (await handle("GET", "/access")).sendAllowed === true);
 delete storageData.sendPolicy;
 
+// The mailbox guard is independent of send policy, account selection and draft creation.
+{
+  const blocked = async (path) => (await notFound(() =>
+    handle("POST", path, { messageId: 700, messageIds: [700], read: true })))?.code === "MAILBOX_WRITES_BLOCKED";
+  test("mailbox changes remain available by default", (await handle("GET", "/access")).mailboxWritesBlocked === false);
+  storageData.blockMailboxWrites = true;
+  const before = calls.update.length;
+  for (const path of ["/messages/archive", "/messages/move", "/messages/copy", "/messages/delete",
+    "/messages/update", "/bulk/delete", "/bulk/tag", "/tags/create", "/folders/create",
+    "/folders/rename", "/folders/delete"]) {
+    test("mailbox guard blocks " + path, await blocked(path));
+  }
+  test("no blocked flag update reached Thunderbird", calls.update.length === before);
+  const guarded = await handle("GET", "/access");
+  test("mailbox guard reported separately", guarded.mailboxWritesBlocked && !guarded.sendAllowed);
+  const draft = await handle("POST", "/compose", { to: "team@example.org", body: "note", draft: true });
+  test("draft creation still works", draft.action === "draft_saved");
+  storageData.blockMailboxWrites = "invalid";
+  test("malformed setting blocks writes", await blocked("/messages/update"));
+  const get = messenger.storage.local.get;
+  messenger.storage.local.get = async () => { throw new Error("storage unavailable"); };
+  test("unreadable setting blocks writes", await blocked("/messages/update"));
+  messenger.storage.local.get = get;
+  storageData.blockMailboxWrites = false;
+  test("next request observes opt-out", (await handle("GET", "/access")).mailboxWritesBlocked === false);
+  delete storageData.blockMailboxWrites;
+}
+
 // ─── HTML to text (#53) ─────────────────────────────────────────────
 
 console.log("\n\x1b[1mHTML to text\x1b[0m");
