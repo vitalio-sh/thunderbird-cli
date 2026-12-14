@@ -33,6 +33,7 @@ const server = createServer(async (req, res) => {
   if (req.url === "/folders/info") return reply({ error: "Folder not found" });
   if (req.url === "/messages/list") return reply(listResponse);
   if (req.url === "/messages/move") return reply({ success: true, moved: body.messageIds.length });
+  if (req.url === "/messages/read-batch") return reply([{ id: 1, subject: "ok" }, { id: 2, error: "missing" }]);
   if (req.url === "/reply") return reply({ success: true, action: "draft_saved" });
   if (req.url === "/compose" || req.url === "/forward") return reply({ success: true, action: "draft_saved" });
   if (req.url === "/messages/7/attachments") return reply([{ name: "../../evil.txt", partName: "1.2" }]);
@@ -75,6 +76,18 @@ const mixed = await tb("mark", "1,x", "--read");
 test("comma-separated IDs are validated", mixed.code !== 0 && seenIds().length === 0);
 const badLimit = await tb("bulk", "move", "f1", "f2", "--limit", "ten");
 test("bulk --limit must be an integer", badLimit.code !== 0);
+for (const args of [["search", "x", "--limit", "3x"], ["list", "f1", "--offset", "1.5"],
+                    ["contacts-search", "x", "--limit", "-1"], ["recent", "--hours", "2h"]]) {
+  const seen = since();
+  const result = await tb(...args);
+  test(args.join(" ") + " rejected before HTTP", result.code !== 0 && !seen().length);
+}
+{
+  const result = await tb("--fields", "subject", "read-batch", "1,2");
+  const rows = result.json?.data ?? result.json;
+  test("batch projection retains failed row and ID", rows?.[0]?.subject === "ok" &&
+    rows[1]?.id === 2 && rows[1]?.error === "missing");
+}
 
 console.log("\n\x1b[1mError payloads\x1b[0m");
 const notFound = await tb("folder-info", "nope");

@@ -313,7 +313,7 @@ export const tools = [
   {
     name: "email_thread",
     description:
-      "Get the full conversation thread for a message — all related messages sorted chronologically, resolved across accounts via References/In-Reply-To headers.",
+      "Get the requested message and related messages in chronological order. threadMatch indicates references, a subject heuristic, or original when neither lookup returned the requested message.",
     inputSchema: {
       type: "object",
       properties: {
@@ -493,6 +493,7 @@ export const tools = [
       properties: {
         messageIds: {
           type: "array",
+          minItems: 1,
           items: { type: "integer", minimum: 1 },
           description: "Message IDs",
         },
@@ -519,6 +520,10 @@ export const tools = [
     },
     handler: async (args, api) => {
       const editsTags = args.addTags?.length || args.removeTags?.length;
+      if (!editsTags && args.tags === undefined && args.read === undefined &&
+          args.flagged === undefined && args.junk === undefined) {
+        throw Object.assign(new Error("Provide a flag or tag change"), { code: "INVALID_ARGS" });
+      }
       if (args.tags && editsTags) {
         throw Object.assign(new Error("Use either tags (replace) or addTags/removeTags, not both"), {
           code: "INVALID_ARGS",

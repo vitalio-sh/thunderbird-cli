@@ -19,7 +19,7 @@ const HTML_TEXT_SKIP = new Set(["HEAD", "TITLE", "META", "LINK", "BASE", "SCRIPT
 const HTML_TEXT_BLOCK = new Set(["ADDRESS", "ARTICLE", "ASIDE", "CENTER", "DD", "DETAILS", "DIV", "DL", "DT",
   "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "HEADER", "LI", "MAIN", "NAV", "OL", "SECTION",
   "SUMMARY", "TABLE", "TBODY", "TFOOT", "THEAD", "TR", "UL"]);
-const HTML_TEXT_PARAGRAPH = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE"]);
+const HTML_TEXT_PARAGRAPH = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE"]);
 
 // Zero-width and direction-control characters, fillers that render as nothing, soft hyphens and
 // Unicode tag characters ("ASCII smuggling"). U+200D stays: emoji sequences need it.
@@ -60,7 +60,18 @@ function isHiddenElement(el) {
 /** Readable plain text from an HTML string. Links keep their http(s) or mailto target in <…>. */
 function htmlToText(html) {
   const doc = new DOMParser().parseFromString(String(html ?? ""), "text/html");
+  const blocks = [];
   let text = "";
+  // Keep preformatted blocks out of normal paragraph whitespace cleanup.
+  const flush = (pre) => {
+    let value = text.replace(HTML_TEXT_INVISIBLE, "");
+    if (!pre) {
+      value = value.split("\n").map(line => line.replace(/[ \t\u00A0]+/g, " ").trim()).join("\n")
+        .replace(/\n{3,}/g, "\n\n").trim();
+    }
+    if (value) blocks.push(value);
+    text = "";
+  };
   // Ends the text with at least `count` line breaks.
   const breakLines = (count) => {
     let trailing = 0;
@@ -76,13 +87,19 @@ function htmlToText(html) {
       if (child.nodeType !== 1) continue; // comments, processing instructions
       const tag = String(child.nodeName).toUpperCase();
       if (HTML_TEXT_SKIP.has(tag) || isHiddenElement(child)) continue;
+      if (tag === "PRE" && !pre) {
+        flush(false);
+        walk(child, true);
+        flush(true);
+        continue;
+      }
       if (tag === "BR") { text += "\n"; continue; }
       if (tag === "HR") { breakLines(2); continue; }
       const gap = HTML_TEXT_PARAGRAPH.has(tag) ? 2 : HTML_TEXT_BLOCK.has(tag) ? 1 : 0;
       if (gap) breakLines(gap);
       if (tag === "LI") text += "- ";
       const start = text.length;
-      walk(child, pre || tag === "PRE");
+      walk(child, pre);
       if (tag === "A") {
         const href = (child.getAttribute?.("href") || "").trim();
         const label = text.slice(start).replace(HTML_TEXT_INVISIBLE, "").trim();
@@ -95,9 +112,6 @@ function htmlToText(html) {
     }
   };
   walk(doc.body || doc.documentElement || doc, false);
-  return text
-    .replace(HTML_TEXT_INVISIBLE, "")
-    .split("\n").map((line) => line.replace(/[ \t\u00A0]+/g, " ").trim()).join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  flush(false);
+  return blocks.join("\n\n");
 }

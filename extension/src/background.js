@@ -507,6 +507,7 @@ async function handleRequest({ method, path, body }) {
   if (threadMatch && method === "GET") {
     const msgId = parseInt(threadMatch[1]);
     const msg = await messenger.messages.get(msgId);
+    if (!msg) throw Object.assign(new Error("Message not found"), { code: "NOT_FOUND" });
 
     // getFull() does not reliably expose RFC 2822 headers; parse them from the raw source.
     let ids = new Set();
@@ -517,13 +518,16 @@ async function handleRequest({ method, path, body }) {
     if (ids.size === 0) {
       try {
         const full = await messenger.messages.getFull(msgId);
+        if (!full?.headers) throw new Error("Missing message headers");
         const header = (name) => full.headers?.[name]?.[0] || "";
         ids = new Set([
           ...parseReferences(header("references")),
           ...parseReferences(header("in-reply-to")),
           stripAngleBrackets(header("message-id")),
         ].filter(Boolean));
-      } catch {}
+      } catch (error) {
+        throw new Error(`Thread header lookup failed: ${error.message}`);
+      }
     }
     // messages.query() matches headerMessageId without angle brackets
     if (msg?.headerMessageId) ids.add(stripAngleBrackets(msg.headerMessageId));
@@ -562,6 +566,8 @@ async function handleRequest({ method, path, body }) {
       }
     }
 
+    // The original may lack both a searchable Message-ID and a subject.
+    if (!seen.has(msgId)) add(formatMessage(msg), "original");
     thread.sort((a, b) => new Date(a.date) - new Date(b.date));
     return { thread, count: thread.length };
   }
@@ -770,6 +776,10 @@ async function handleRequest({ method, path, body }) {
 
   if (path === "/contacts/search" && method === "POST") {
     const { query, book, limit: contactLimit } = body || {};
+    if (contactLimit !== undefined && (!Number.isSafeInteger(contactLimit) || contactLimit < 0)) {
+      throw invalidArgs("contact limit must be a nonnegative integer");
+    }
+    if (contactLimit === 0) return [];
     const books = await messenger.addressBooks.list();
     const all = [];
     for (const b of books) {
@@ -783,9 +793,8 @@ async function handleRequest({ method, path, body }) {
           if (!name.toLowerCase().includes(q) && !email.toLowerCase().includes(q)) continue;
         }
         all.push({ id: c.id, name, email, book: b.name });
-        if (contactLimit && all.length >= contactLimit) break;
+        if (all.length === contactLimit) return all;
       }
-      if (contactLimit && all.length >= contactLimit) break;
     }
     return all;
   }
@@ -1002,21 +1011,16 @@ function extractParts(part, result = { text: "", html: "", attachments: [] }) {
   const ct = (part.contentType || "").toLowerCase();
   // A named or Content-Disposition: attachment part is an attachment even if it is text/*.
   const isAttachment = part.name ||
-    part.headers?.["content-disposition"]?.some((value) => /^attachment\b/i.test(value));
-  if (isAttachment && part.partName) {
+    part.headers?.["content-disposition"]?.some((value) => /^\s*attachment\b/i.test(value));
+  if (isAttachment) {
     result.attachments.push({ name: part.name || "unnamed", contentType: ct,
       partName: part.partName, size: part.size });
     return result;
   }
   if (ct === "text/plain" && part.body) result.text += part.body;
   else if (ct === "text/html" && part.body) result.html += part.body;
-  else if (part.name || (ct && !ct.startsWith("multipart/"))) {
-    if (part.partName && ct !== "text/plain" && ct !== "text/html") {
-      result.attachments.push({
-        name: part.name || "unnamed", contentType: ct,
-        partName: part.partName, size: part.size,
-      });
-    }
+  else if (part.partName && ct && !ct.startsWith("multipart/") && ct !== "text/plain" && ct !== "text/html") {
+    result.attachments.push({ name: "unnamed", contentType: ct, partName: part.partName, size: part.size });
   }
   if (part.parts) for (const sub of part.parts) extractParts(sub, result);
   return result;

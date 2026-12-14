@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Thread lookup includes the requested message even when neither query finds it, and reports unavailable headers.
+- Keep text attachments without part IDs out of the body and preserve preformatted HTML spacing.
+- Validate numeric CLI counts, honor zero contact limits, keep batch errors under `--fields`, and reject empty MCP mark operations.
+
 ## [1.3.0] — 2026-12-03
 
 npm packages 1.3.0; Thunderbird extension 2.3.0. **Default reads no longer include the HTML** (see Changed); the search, read and HTML-to-text fixes need the new add-on.
