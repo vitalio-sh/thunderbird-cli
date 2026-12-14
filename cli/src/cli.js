@@ -618,6 +618,8 @@ program
   .description("Reply to a message")
   .option("--body <text>", "reply text")
   .option("--body-file <path>", "read reply from file")
+  .option("--from <identity>", "reply using this identity ID or email (draft or open only)")
+  .option("--to <address>", "replace reply recipients, clearing Cc and Bcc (draft or open only)")
   .option("--all", "reply to all")
   .option("--html", "body is HTML")
   .option("--attach <name>", "attach a file from the attachments folder (repeatable; see tb attachable)", (v, acc) => [...acc, v], [])
@@ -639,6 +641,14 @@ program
       isHTML: opts.html || false,
     };
 
+    const custom = opts.from !== undefined || opts.to !== undefined;
+    if (custom && (opts.send || (opts.all && opts.to !== undefined) ||
+        opts.from?.trim() === "" || opts.to?.trim() === "")) {
+      throw Object.assign(new Error("Use nonempty reply overrides without --send; --to conflicts with --all"), { code: "INVALID_ARGS" });
+    }
+    if (opts.from !== undefined) payload.identityId = opts.from;
+    if (opts.to !== undefined) payload.to = opts.to;
+
     const attachments = loadAttachments(opts.attach);
     if (attachments) payload.attachments = attachments;
 
@@ -650,8 +660,18 @@ program
       payload.draft = true;
     }
 
-    const data = await api("POST", "/reply", payload, getTimeout(g));
+    const data = await api("POST", custom ? "/reply/custom" : "/reply", payload, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
+  }));
+
+program
+  .command("inspect-compose <tabId>")
+  .description("Show recipients, identity and attachment metadata for a bridge-opened composer")
+  .action(run(async (tabId) => {
+    const g = program.opts();
+    const id = parseCount(tabId, "Tab ID");
+    if (!id) throw Object.assign(new Error("Tab ID must be positive"), { code: "INVALID_ARGS" });
+    output(await api("GET", `/compose/${id}`, null, getTimeout(g)), g.format, getOutputOpts(g));
   }));
 
 // ─── Forward ──────────────────────────────────────────────────────────

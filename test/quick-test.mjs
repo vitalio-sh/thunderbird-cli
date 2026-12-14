@@ -44,6 +44,7 @@ function handle({ method, path, body }) {
   if (path === "/tags/create") return { success: true, ...body };
   if (path === "/compose") return { success: true, action: body?.send ? "sent" : body?.open ? "draft_opened" : "draft_saved" };
   if (path === "/reply") return { success: true, action: body?.send ? "sent" : "draft_saved" };
+  if (path === "/compose/42" && method === "GET") return { tabId: 42, type: "reply" };
   if (path === "/forward") return { success: true, action: body?.send ? "sent" : "draft_saved" };
   if (path === "/stats") return { totalAccounts: 1, totalUnread: 5, totalMessages: 100, accounts: [] };
   if (path === "/recent") return { messages: [], total: 0, since: new Date().toISOString() };
@@ -171,6 +172,7 @@ test("POST /compose draft", await httpCall("POST", "/compose", { to: "a@b", subj
 test("POST /compose send", await httpCall("POST", "/compose", { to: "a@b", body: "Hi", send: true }), r => r.action === "sent");
 test("POST /compose open", await httpCall("POST", "/compose", { to: "a@b", body: "Hi", open: true }), r => r.action === "draft_opened");
 test("POST /reply", await httpCall("POST", "/reply", { messageId: 1, body: "Thanks" }), r => r.success);
+test("GET /compose/42", await httpCall("GET", "/compose/42"), r => r.tabId === 42);
 test("POST /forward", await httpCall("POST", "/forward", { messageId: 1, to: "c@d", body: "FYI" }), r => r.success);
 
 console.log("\n\x1b[1mStats & Recent\x1b[0m");

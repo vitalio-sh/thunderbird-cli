@@ -34,6 +34,8 @@ const server = createServer(async (req, res) => {
   if (req.url === "/messages/list") return reply(listResponse);
   if (req.url === "/messages/move") return reply({ success: true, moved: body.messageIds.length });
   if (req.url === "/reply") return reply({ success: true, action: "draft_saved" });
+  if (req.url === "/reply/custom") return reply({ success: true, action: "draft_opened", tabId: 42 });
+  if (req.url === "/compose/42") return reply({ tabId: 42, relatedMessageId: 5 });
   if (req.url === "/compose" || req.url === "/forward") return reply({ success: true, action: "draft_saved" });
   if (req.url === "/messages/7/attachments") return reply([{ name: "../../evil.txt", partName: "1.2" }]);
   if (req.url === "/messages/7/attachment") return reply({ name: "x", size: 5, data: Buffer.from("hello").toString("base64") });
@@ -99,6 +101,20 @@ console.log("\n\x1b[1mReply\x1b[0m");
 seen = since();
 await tb("reply", "5", "--body", "<b>hi</b>", "--html");
 test("reply --html sends isHTML", seen().find((q) => q.path === "/reply")?.body.isHTML === true);
+{
+  const calls = since();
+  const r = await tb("reply", "5", "--from", "id1", "--to", "team@example.org", "--open");
+  const payload = calls().find(q => q.path === "/reply/custom")?.body;
+  test("overrides use the new review route", r.code === 0 && payload?.identityId === "id1" &&
+    payload.to === "team@example.org" && payload.open && !payload.send);
+  const inspect = await tb("inspect-compose", "42");
+  test("inspect by returned tab ID", inspect.code === 0 && calls().some(q => q.path === "/compose/42" && q.method === "GET"));
+  for (const option of ["--send", "--all"]) {
+    const invalid = since();
+    const result = await tb("reply", "5", "--to", "team@example.org", option);
+    test("reject --to with " + option, result.code !== 0 && !invalid().length);
+  }
+}
 
 console.log("\n\x1b[1mAttachment export\x1b[0m");
 const dir = join(HOME, "dl");

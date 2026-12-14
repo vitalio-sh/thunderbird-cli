@@ -151,6 +151,15 @@ if (typeof messenger !== "undefined" && messenger.idle?.onStateChanged) {
 
 // ─── Request Router ─────────────────────────────────────────────────
 
+// Never expose unrelated compose windows. Forget the tab when the user closes it.
+const openedComposers = new Map();
+messenger.tabs.onRemoved.addListener((id) => openedComposers.delete(id));
+
+function openedComposer(tab, messageId = null) {
+  openedComposers.set(tab.id, messageId);
+  return { success: true, action: "draft_opened", tabId: tab.id };
+}
+
 async function handleRequest({ method, path, body }) {
   if (body != null) {
     if (typeof body !== "object" || Array.isArray(body)) throw invalidArgs("body must be an object");
@@ -180,6 +189,27 @@ async function handleRequest({ method, path, body }) {
   }
   if (path === "/access" && method === "GET") {
     return { mode: access.mode, accounts: access.accounts ? [...access.accounts] : "all", sendAllowed: sendPolicy.allowSend };
+  }
+
+  const inspect = path.match(/^\/compose\/(\d+)$/);
+  if (method === "GET" && inspect) {
+    const tabId = Number(inspect[1]);
+    if (!openedComposers.has(tabId)) {
+      throw Object.assign(new Error("Composer not found"), { code: "NOT_FOUND" });
+    }
+    const messageId = openedComposers.get(tabId);
+    if (access.accounts && messageId) await enforceAccountAccess(path, { messageId }, canSee);
+    const { type, relatedMessageId, identityId, to, cc, bcc, subject, isPlainText } =
+      await messenger.compose.getComposeDetails(tabId);
+    if (access.accounts) {
+      if (relatedMessageId != null && relatedMessageId !== messageId) {
+        await enforceAccountAccess(path, { messageId: relatedMessageId }, canSee);
+      }
+      await resolveIdentityId(identityId, canSee);
+    }
+    const files = await messenger.compose.listAttachments(tabId);
+    return { tabId, type, relatedMessageId: relatedMessageId ?? null, identityId, to, cc, bcc, subject, isPlainText,
+      attachments: files.map(({ name, size }) => ({ name, size })) };
   }
 
   // Health
@@ -613,7 +643,7 @@ async function handleRequest({ method, path, body }) {
       return { success: true, action: "sent" };
     }
     if (open) {
-      return { success: true, action: "draft_opened", tabId: tab.id };
+      return openedComposer(tab);
     }
     // Default: save as draft and close
     await messenger.compose.saveMessage(tab.id, { mode: "draft" });
@@ -623,18 +653,30 @@ async function handleRequest({ method, path, body }) {
 
   // ─── Reply ──────────────────────────────────────────────────────
 
-  if (path === "/reply" && method === "POST") {
+  if ((path === "/reply" || path === "/reply/custom") && method === "POST") {
     const { messageId, body: replyBody = "", replyAll = false, isHTML = false,
             send = false, draft = false, open = false } = body;
     if (!Number.isSafeInteger(messageId) || typeof replyBody !== "string") {
       throw invalidArgs("positive messageId and string body required");
     }
+    // A distinct route keeps older add-ons from silently ignoring overrides.
+    const options = isHTML ? { isPlainText: false } : {};
+    const custom = path === "/reply/custom";
+    if (custom && send) throw invalidArgs("custom replies must be opened or saved for review");
+    if (custom && body.identityId !== undefined) options.identityId = await resolveIdentityId(body.identityId, canSee);
+    const override = custom && body.to !== undefined;
+    if (override && (replyAll || typeof body.to !== "string" || !body.to.trim() || /[\r\n]/.test(body.to))) {
+      throw invalidArgs("provide a nonempty To address without reply-all");
+    }
     const replyFiles = decodeAttachments(body.attachments); // validate before opening a tab
     const type = replyAll ? "replyToAll" : "replyToSender";
     // Open the native reply first so Thunderbird builds the quotation, then prepend our text.
     // Passing a body to beginReply replaces the whole body and drops the quote.
-    const tab = await messenger.compose.beginReply(messageId, type, isHTML ? { isPlainText: false } : {});
+    const tab = await messenger.compose.beginReply(messageId, type, options);
     try {
+      if (override) {
+        await messenger.compose.setComposeDetails(tab.id, { to: [body.to.trim()], cc: [], bcc: [] });
+      }
       const original = await messenger.compose.getComposeDetails(tab.id);
       if (replyBody && !original.isPlainText) {
         let html;
@@ -654,6 +696,7 @@ async function handleRequest({ method, path, body }) {
       }
       for (const file of replyFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {
+      openedComposers.set(tab.id, messageId);
       throw new Error(`Reply tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
     }
     if (send) {
@@ -661,7 +704,7 @@ async function handleRequest({ method, path, body }) {
       return { success: true, action: "sent" };
     }
     if (open) {
-      return { success: true, action: "draft_opened", tabId: tab.id };
+      return openedComposer(tab, messageId);
     }
     // Default: save as draft and close
     await messenger.compose.saveMessage(tab.id, { mode: "draft" });
@@ -691,6 +734,7 @@ async function handleRequest({ method, path, body }) {
       // Add files without replacing Thunderbird's native forwarding attachments.
       for (const file of forwardFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {
+      openedComposers.set(tab.id, messageId);
       throw new Error(`Forward tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
     }
     if (send) {
@@ -698,7 +742,7 @@ async function handleRequest({ method, path, body }) {
       return { success: true, action: "sent" };
     }
     if (open) {
-      return { success: true, action: "draft_opened", tabId: tab.id };
+      return openedComposer(tab, messageId);
     }
     // Default: save as draft and close
     await messenger.compose.saveMessage(tab.id, { mode: "draft" });
