@@ -36,6 +36,8 @@ async function loadAccountAccess() {
   }
 }
 
+const WS_TOKEN_KEY = "bridgePairingKey";
+
 /**
  * Send policy. Default: agents cannot send directly; they get drafts or an open compose window
  * for the user to review. Stored value (key "sendPolicy"): { allowSend: true } enables direct

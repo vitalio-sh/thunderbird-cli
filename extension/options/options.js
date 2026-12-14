@@ -18,6 +18,9 @@ async function render() {
     box.append(label);
   }
   document.getElementById("allowSend").checked = (await loadSendPolicy()).allowSend;
+  const stored = await messenger.storage.local.get(WS_TOKEN_KEY);
+  document.getElementById("pairingState").textContent =
+    stored[WS_TOKEN_KEY] === undefined ? "No pairing key saved." : "A pairing key is saved.";
   if (access.mode === "invalid") {
     setStatus("The saved setting was unreadable, so all accounts were blocked. Choose and save again.");
   }
@@ -46,11 +49,27 @@ async function save() {
     }
     value = { mode: "selected", accounts };
   }
+  const field = document.getElementById("pairing");
+  const token = field.value;
+  const remove = document.getElementById("unpair");
+  if (token && (remove.checked || !/^[0-9a-f]{64}$/.test(token))) {
+    setStatus("Enter a 64-character lowercase hex key or select Remove pairing, not both.");
+    return;
+  }
   await messenger.storage.local.set({
+    ...(token ? { [WS_TOKEN_KEY]: token } : {}),
     [ACCOUNT_ACCESS_KEY]: value,
     [SEND_POLICY_KEY]: { allowSend: document.getElementById("allowSend").checked },
   });
-  setStatus("Saved. Applies to the next request.");
+  if (remove.checked) await messenger.storage.local.remove(WS_TOKEN_KEY);
+  if (token || remove.checked) {
+    field.value = "";
+    remove.checked = false;
+    document.getElementById("pairingState").textContent = token ? "A pairing key is saved." : "No pairing key saved.";
+    setStatus("Saved. Restart Thunderbird and the bridge to apply pairing changes.");
+  } else {
+    setStatus("Saved. Applies to the next request.");
+  }
 }
 
 document.addEventListener("change", (e) => { if (e.target.name === "mode") syncDisabled(); });

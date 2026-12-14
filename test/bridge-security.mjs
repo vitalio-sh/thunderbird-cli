@@ -36,7 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startBridge(env = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, [BRIDGE, "--port", String(PORT), "--ws-port", String(WS_PORT)], {
-      env: { ...process.env, TB_AUTH_TOKEN: undefined, ...env },
+      env: { ...process.env, TB_AUTH_TOKEN: undefined, TB_WS_TOKEN: undefined, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -309,7 +309,7 @@ for (const [label, port] of [["WebSocket", WS_PORT], ["HTTP", PORT]]) {
   const blocker = createServer();
   await new Promise((r) => blocker.listen(port, "127.0.0.1", r));
   const proc = spawn(process.execPath, [BRIDGE, "--port", String(PORT), "--ws-port", String(WS_PORT)], {
-    env: { ...process.env, TB_AUTH_TOKEN: undefined },
+    env: { ...process.env, TB_AUTH_TOKEN: undefined, TB_WS_TOKEN: undefined },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";

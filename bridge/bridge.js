@@ -30,7 +30,7 @@
 import { createServer } from "http";
 import { isIP } from "net";
 import { WebSocketServer } from "ws";
-import { randomUUID, timingSafeEqual } from "crypto";
+import { randomUUID, randomBytes, createHmac, timingSafeEqual } from "crypto";
 
 // Refuse unknown flags rather than silently ignoring them (e.g. a misremembered --read-only).
 for (let i = 2; i < process.argv.length; i += 2) {
@@ -72,6 +72,12 @@ if (RAW_AUTH_TOKEN !== undefined && RAW_AUTH_TOKEN.trim() === "") {
   process.exit(1);
 }
 const AUTH_TOKEN = RAW_AUTH_TOKEN ?? null;
+const WS_TOKEN = process.env.TB_WS_TOKEN;
+if (WS_TOKEN !== undefined && !/^[0-9a-f]{64}$/.test(WS_TOKEN)) {
+  console.error("[bridge] TB_WS_TOKEN must be 64 lowercase hex characters; unset it to disable pairing.");
+  process.exit(1);
+}
+const pairingKey = WS_TOKEN && Buffer.from(WS_TOKEN, "hex");
 
 function isAuthorized(req) {
   if (!AUTH_TOKEN) return true;
@@ -160,11 +166,41 @@ const wss = new WebSocketServer({
       console.error(`[bridge] Rejected WebSocket connection from web origin ${req.headers.origin}`);
       return done(false, 403, "Forbidden");
     }
+    const protocol = req.headers["sec-websocket-protocol"];
+    if (pairingKey ? protocol !== "tb-pair-v1" : protocol === "tb-pair-v1") {
+      return done(false, 403, "Pairing configuration mismatch");
+    }
     done(true);
   },
 });
 
+// No application requests or slot probes until the peer has proved possession of the key.
+function pairExtension(ws) {
+  const timer = setTimeout(() => ws.terminate(), 5000);
+  ws.once("close", () => clearTimeout(timer));
+  ws.on("error", () => ws.terminate());
+  const reject = () => ws.close(1008, "Pairing failed");
+  ws.once("message", (hello, binary) => {
+    if (binary || hello.length !== 64 || !/^[0-9a-f]{64}$/.test(hello.toString())) return reject();
+    const nonce = randomBytes(32).toString("hex");
+    const proof = role => createHmac("sha256", pairingKey)
+      .update(`tb-pair-v1:${role}:${hello}:${nonce}`).digest();
+    ws.once("message", (response, binary) => {
+      if (!binary || response.length !== 32 || !timingSafeEqual(response, proof("extension"))) return reject();
+      if (ws.readyState !== 1) return;
+      clearTimeout(timer);
+      acceptExtension(ws);
+    });
+    ws.send(JSON.stringify({ nonce, proof: proof("bridge").toString("hex") }));
+  });
+}
+
 wss.on("connection", (ws) => {
+  if (pairingKey) pairExtension(ws);
+  else acceptExtension(ws);
+});
+
+function acceptExtension(ws) {
   ws.isAlive = true;
   ws.on("pong", () => {
     ws.isAlive = true;
@@ -198,7 +234,7 @@ wss.on("connection", (ws) => {
     drainPending("Thunderbird extension stopped responding while the request was in flight");
     attachExtension(ws);
   }, TAKEOVER_PROBE_MS);
-});
+}
 
 function attachExtension(ws) {
   console.log("[bridge] Extension connected");
@@ -423,6 +459,7 @@ httpServer.on("error", onServerError("HTTP", HTTP_PORT));
 httpServer.listen(HTTP_PORT, "127.0.0.1", () => {
   console.log(`[bridge] HTTP server on http://127.0.0.1:${HTTP_PORT}`);
   console.log(`[bridge] WebSocket server on ws://127.0.0.1:${WS_PORT}`);
+  console.log("[bridge] WebSocket pairing: " + (pairingKey ? "enabled" : "disabled"));
   console.log(`[bridge] Default timeout: ${DEFAULT_TIMEOUT}ms (override via TB_BRIDGE_TIMEOUT env or X-TB-Timeout header)`);
   console.log(
     AUTH_TOKEN
