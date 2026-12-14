@@ -146,9 +146,13 @@ await withBridge({ TB_AUTH_TOKEN: TOKEN, TB_WS_TOKEN: pairedKey }, async () => {
 
   for (const match of [false, true]) {
     const key = match ? pairedKey : randomBytes(32).toString("hex");
-    let socket;
+    let socket, closeCode;
     class TestSocket extends WebSocket {
-      constructor(_, protocol) { super(url, protocol); socket = this; }
+      constructor(_, protocol) {
+        super(url, protocol);
+        socket = this;
+        this.once("close", code => { closeCode = code; });
+      }
     }
     const ctx = vm.createContext({
       WebSocket: TestSocket, TextEncoder, crypto: webcrypto, console: { log() {}, error() {} },
@@ -156,6 +160,7 @@ await withBridge({ TB_AUTH_TOKEN: TOKEN, TB_WS_TOKEN: pairedKey }, async () => {
       messenger: {
         storage: { local: { get: async name => name === "bridgePairingKey" ? { [name]: key } : {} } },
         runtime: { getManifest: () => manifest },
+        tabs: { onRemoved: { addListener() {} } },
       },
     });
     try {
@@ -170,6 +175,7 @@ await withBridge({ TB_AUTH_TOKEN: TOKEN, TB_WS_TOKEN: pairedKey }, async () => {
       const state = (await statusBody(headers)).extension;
       if (!match) {
         test("different pairing keys close the socket", socket?.readyState, WebSocket.CLOSED);
+        test("extension uses a browser-valid pairing failure code", closeCode, 4001);
         test("different keys keep the slot empty", state, "disconnected");
       } else {
         test("matching keys establish the connection", state, "connected");

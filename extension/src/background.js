@@ -48,7 +48,8 @@ async function startConnection() {
 function pairSocket(socket, key, ready) {
   const hello = Array.from(crypto.getRandomValues(new Uint8Array(32)),
     byte => byte.toString(16).padStart(2, "0")).join("");
-  const fail = () => socket.close(1008, "Pairing failed");
+  // Browser clients can only send 1000 or a code in the range 3000-4999.
+  const fail = () => socket.close(4001, "Pairing failed");
   const timer = setTimeout(fail, 5000);
   socket.addEventListener("close", () => clearTimeout(timer), { once: true });
   socket.onmessage = async (event) => {
