@@ -389,9 +389,15 @@ tb reply <messageId> [options]
   --body-file <path>       # read body from file
   --html                   # HTML reply
   --all                    # reply to all
+  --from <identity>        # visible identity ID or email
+  --to <address>           # replace To and clear Cc/Bcc; incompatible with --all
   --draft                  # save as draft (default)
   --open                   # open in Thunderbird compose window
   --send                   # send immediately
+
+# Overrides use POST /reply/custom, never --send. Requires a matching extension.
+tb inspect-compose <tabId> # GET /compose/:tabId, metadata only, for --open windows
+                           # tracked since this extension started; closed tabs are forgotten.
 
 # Forward
 tb forward <messageId> [options]

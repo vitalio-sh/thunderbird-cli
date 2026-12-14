@@ -177,9 +177,13 @@ tb reply <messageId> [options]
   --body <text>            # reply text
   --body-file <path>       # read from file
   --all                    # reply to all
+  --from <identity>        # ID or email; draft or open only
+  --to <address>           # replaces To, clears Cc/Bcc; no --all or --send
   --html                   # body is HTML (keeps the quoted original)
   --attach <name>          # repeatable
   --draft / --open / --send
+
+tb inspect-compose <tabId> # envelope and attachment metadata for a bridge-opened composer
 
 tb forward <messageId> [options]
   --to <address>           # required

@@ -58,6 +58,7 @@ function header(id, extra = {}) {
 
 const calls = { query: [], getRaw: [], update: [], abort: [], compose: [] };
 const storageData = {}; // add-on settings: accountAccess (#18), sendPolicy
+let onTabRemoved;
 let inFlight = 0, maxInFlight = 0;
 const track = async (fn) => {
   inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
@@ -102,6 +103,7 @@ const messenger = {
     sendMessage: async () => {},
   },
   tabs: {
+    onRemoved: { addListener: (listener) => { onTabRemoved = listener; } },
     remove: async () => {},
     executeScript: async (tabId, { code }) => {
       calls.compose.push({ op: "insert", tabId, code });
@@ -927,6 +929,37 @@ calls.compose.length = 0;
 await handle("POST", "/compose", { to: "a@example.org", body: "b", identityId: "shared@example.org", draft: true });
 test("shared address resolves within visible accounts only",
   calls.compose.find((c) => c.op === "beginNew")?.details.identityId === "id2");
+{
+  const args = { messageId: 700, identityId: "me@example.org", to: "team@example.org", open: true };
+  const reply = (extra = {}) => handle("POST", "/reply/custom", { ...args, ...extra });
+  calls.compose.length = 0;
+  test("custom reply requires a visible sender", (await notFound(() => reply({ identityId: "id3" })))?.code === "NOT_FOUND");
+  test("custom reply rejects conflicting recipients", (await notFound(() => reply({ replyAll: true })))?.code === "INVALID_ARGS");
+  storageData.sendPolicy = { allowSend: true };
+  test("overrides require review even when sending is enabled", (await notFound(() => reply({ send: true })))?.code === "INVALID_ARGS");
+  delete storageData.sendPolicy;
+  test("invalid overrides never open a window", calls.compose.length === 0);
+  const opened = await reply();
+  const update = calls.compose.find(c => c.op === "set")?.details;
+  test("native reply uses selected identity", calls.compose[0]?.details.identityId === "id1");
+  test("explicit To replaces recipients without rewriting body", update?.to[0] === args.to &&
+    !update.cc.length && !update.bcc.length && !("body" in update) && !("plainTextBody" in update));
+  const saved = messenger.compose.getComposeDetails;
+  messenger.compose.getComposeDetails = async () => ({ ...update, identityId: "id1", body: "private" });
+  messenger.compose.listAttachments = async () => [{ name: "test.txt", size: 2, data: "private" }];
+  const inspect = () => handle("GET", "/compose/" + opened.tabId);
+  test("unrelated tabs not available", (await notFound(() => handle("GET", "/compose/999")))?.code === "NOT_FOUND");
+  const info = await inspect();
+  test("metadata only", info.relatedMessageId === 700 && info.to[0] === args.to &&
+    info.attachments[0].name === "test.txt" && !JSON.stringify(info).includes("private"));
+  storageData.accountAccess = { mode: "selected", accounts: ["account1"] };
+  test("recheck original visibility", (await notFound(inspect))?.code === "NOT_FOUND");
+  storageData.accountAccess = { mode: "selected", accounts: ["acct1", "account1"] };
+  onTabRemoved(opened.tabId);
+  test("closed tab forgotten", (await notFound(inspect))?.code === "NOT_FOUND");
+  messenger.compose.getComposeDetails = saved;
+  delete messenger.compose.listAttachments;
+}
 
 storageData.accountAccess = { mode: "selected", accounts: "acct1" }; // malformed
 test("malformed setting fails closed", (await handle("GET", "/accounts")).length === 0 &&
