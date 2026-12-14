@@ -23,12 +23,62 @@ const ipcQueue = [];
 
 // ─── WebSocket Connection ───────────────────────────────────────────
 
+let pairingReady = false;
+let pairingKey;
+
+function fromHex(value) {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) throw new Error("Invalid pairing data");
+  return Uint8Array.from(value.match(/../g), byte => parseInt(byte, 16));
+}
+
+async function startConnection() {
+  try {
+    const stored = await messenger.storage.local.get(WS_TOKEN_KEY);
+    if (stored[WS_TOKEN_KEY] !== undefined) {
+      pairingKey = await crypto.subtle.importKey("raw", fromHex(stored[WS_TOKEN_KEY]),
+        { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+    }
+    pairingReady = true;
+    connect();
+  } catch {
+    console.error("[tb-ai] Cannot load bridge pairing. Check add-on options and restart Thunderbird.");
+  }
+}
+
+function pairSocket(socket, key, ready) {
+  const hello = Array.from(crypto.getRandomValues(new Uint8Array(32)),
+    byte => byte.toString(16).padStart(2, "0")).join("");
+  // Browser clients can only send 1000 or a code in the range 3000-4999.
+  const fail = () => socket.close(4001, "Pairing failed");
+  const timer = setTimeout(fail, 5000);
+  socket.addEventListener("close", () => clearTimeout(timer), { once: true });
+  socket.onmessage = async (event) => {
+    socket.onmessage = fail;
+    try {
+      if (typeof event.data !== "string" || event.data.length > 256) return fail();
+      const { nonce, proof } = JSON.parse(event.data);
+      fromHex(nonce);
+      const input = role => new TextEncoder().encode(`tb-pair-v1:${role}:${hello}:${nonce}`);
+      if (!await crypto.subtle.verify("HMAC", key, fromHex(proof), input("bridge"))) return fail();
+      const reply = await crypto.subtle.sign("HMAC", key, input("extension"));
+      if (socket.readyState !== WebSocket.OPEN) return;
+      clearTimeout(timer);
+      socket.send(reply);
+      ready();
+    } catch {
+      fail();
+    }
+  };
+  socket.send(hello);
+}
+
 function connect() {
+  if (!pairingReady) return;
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 
   let socket;
   try {
-    socket = new WebSocket(WS_URL);
+    socket = pairingKey ? new WebSocket(WS_URL, "tb-pair-v1") : new WebSocket(WS_URL);
   } catch (err) {
     console.log("[tb-ai] WebSocket create failed:", err.message);
     scheduleReconnect();
@@ -36,7 +86,8 @@ function connect() {
   }
   ws = socket;
 
-  socket.onopen = () => {
+  const ready = () => {
+    socket.onmessage = handleMessage;
     console.log("[tb-ai] Connected to bridge");
     reconnectDelay = RECONNECT_BASE_MS;
     if (reconnectTimer) {
@@ -45,7 +96,12 @@ function connect() {
     }
   };
 
-  socket.onmessage = async (event) => {
+  socket.onopen = () => {
+    if (pairingKey) pairSocket(socket, pairingKey, ready);
+    else ready();
+  };
+
+  const handleMessage = async (event) => {
     let request;
     try {
       request = JSON.parse(event.data);
@@ -133,8 +189,8 @@ function plainTextToHtml(text) {
   return block.outerHTML;
 }
 
-// Start connection
-connect();
+// An unreadable key must not fall back to an unpaired connection.
+startConnection();
 
 // Coming back from idle or sleep: retry right away instead of waiting out the backoff.
 if (typeof messenger !== "undefined" && messenger.idle?.onStateChanged) {

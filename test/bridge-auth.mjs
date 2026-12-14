@@ -10,6 +10,10 @@
 import { spawn } from "child_process";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
+import { readFileSync } from "node:fs";
+import { randomBytes, webcrypto } from "node:crypto";
+import vm from "node:vm";
+import WebSocket from "ws";
 
 const BRIDGE = join(dirname(fileURLToPath(import.meta.url)), "..", "bridge", "bridge.js");
 const PORT = 19710;
@@ -30,7 +34,7 @@ function test(name, actual, expected) {
 
 /** Build a child env, treating an `undefined` value as "remove this variable". */
 function childEnv(overrides) {
-  const env = { ...process.env, ...overrides };
+  const env = { ...process.env, TB_WS_TOKEN: undefined, ...overrides };
   for (const [k, v] of Object.entries(overrides)) {
     if (v === undefined) delete env[k];
   }
@@ -120,6 +124,72 @@ console.log("\n\x1b[1mEmpty TB_AUTH_TOKEN fails closed\x1b[0m");
   test("bridge refuses to start", code, 1);
   test("reason is logged", out.includes("TB_AUTH_TOKEN is set but empty"), true);
 }
+
+// Exercise the real background connection and the real bridge with synthetic, per-run keys.
+const pairingDir = join(dirname(BRIDGE), "..", "extension");
+const manifest = JSON.parse(readFileSync(join(pairingDir, "manifest.json"), "utf8"));
+const pairedKey = randomBytes(32).toString("hex");
+await withBridge({ TB_AUTH_TOKEN: TOKEN, TB_WS_TOKEN: pairedKey }, async () => {
+  const headers = { Authorization: "Bearer " + TOKEN };
+  const url = "ws://127.0.0.1:" + WS_PORT;
+  const legacy = new WebSocket(url);
+  legacy.on("error", () => {});
+  const code = await new Promise(resolve => {
+    legacy.once("unexpected-response", (_, res) => {
+      res.resume();
+      legacy.terminate();
+      resolve(res.statusCode);
+    });
+    legacy.once("open", () => { legacy.close(); resolve(101); });
+  });
+  test("paired bridge requires the pairing protocol", code, 403);
+
+  for (const match of [false, true]) {
+    const key = match ? pairedKey : randomBytes(32).toString("hex");
+    let socket, closeCode;
+    class TestSocket extends WebSocket {
+      constructor(_, protocol) {
+        super(url, protocol);
+        socket = this;
+        this.once("close", code => { closeCode = code; });
+      }
+    }
+    const ctx = vm.createContext({
+      WebSocket: TestSocket, TextEncoder, crypto: webcrypto, console: { log() {}, error() {} },
+      setTimeout: (fn, ms) => setTimeout(fn, ms).unref(), clearTimeout,
+      messenger: {
+        storage: { local: { get: async name => name === "bridgePairingKey" ? { [name]: key } : {} } },
+        runtime: { getManifest: () => manifest },
+        tabs: { onRemoved: { addListener() {} } },
+      },
+    });
+    try {
+      for (const script of manifest.background.scripts) {
+        vm.runInContext(readFileSync(join(pairingDir, script), "utf8"), ctx, { filename: script });
+      }
+      const deadline = Date.now() + 2500;
+      while (Date.now() < deadline) {
+        if (match ? (await statusBody(headers)).extension === "connected" : socket?.readyState === WebSocket.CLOSED) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      const state = (await statusBody(headers)).extension;
+      if (!match) {
+        test("different pairing keys close the socket", socket?.readyState, WebSocket.CLOSED);
+        test("extension uses a browser-valid pairing failure code", closeCode, 4001);
+        test("different keys keep the slot empty", state, "disconnected");
+      } else {
+        test("matching keys establish the connection", state, "connected");
+        const response = await fetch("http://127.0.0.1:" + PORT + "/health", {
+          headers, signal: AbortSignal.timeout(2000),
+        });
+        test("paired extension responds to health", (await response.json()).version, manifest.version);
+        test("HTTP authentication stays independent", await status(), 401);
+      }
+    } finally {
+      socket?.terminate();
+    }
+  }
+});
 
 console.log(`\n\x1b[1m${"─".repeat(40)}\x1b[0m`);
 console.log(`\x1b[1m${passed} passed, ${failed} failed, ${passed + failed} total\x1b[0m\n`);

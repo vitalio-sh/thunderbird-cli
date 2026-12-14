@@ -29,6 +29,14 @@
     <p class="note">Off (recommended): agents can only save drafts or open a compose window for you to review and send.
       A message an agent was tricked into writing (for example by a malicious email) then never leaves without you.</p>
   </fieldset>
+  <h2>Optional bridge pairing</h2>
+  <fieldset>
+    <p class="note">Use the same 64-character lowercase hex key as the bridge's TB_WS_TOKEN.
+      Stored locally in this profile. Leave blank to keep the current setting.</p>
+    <label>New pairing key <input id="pairing" type="password" autocomplete="off"></label>
+    <label><input id="unpair" type="checkbox"> Remove pairing</label>
+    <p id="pairingState"></p>
+  </fieldset>
   <button id="save">Save</button><span id="status" role="status"></span>
   <script src="../src/settings.js"></script>
   <script src="options.js"></script>

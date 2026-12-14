@@ -573,8 +573,24 @@ environment** makes it require `Authorization: Bearer <token>` on every HTTP req
 - Unset on the daemon → authentication disabled (default), reported at startup.
 - Set but empty on the daemon → startup is refused, rather than silently running unauthenticated.
 
-The token gates the HTTP listener only. The WebSocket listener the extension connects to is not
-covered by it.
+The token gates the HTTP listener only. Optional **WebSocket pairing** authenticates
+the extension and bridge separately. Generate a fresh 32-byte random key as 64 lowercase
+hex characters (e.g. `openssl rand -hex 32`). Set `TB_WS_TOKEN` in the bridge's private
+environment and save the same key in the Thunderbird add-on options. Use a different
+key from your HTTP token. Restart both programs after changes. To turn pairing off,
+remove the saved key and unset `TB_WS_TOKEN` on the bridge, then restart both.
+
+Pairing is off by default. A paired connection uses the `tb-pair-v1` subprotocol.
+The extension sends a fresh random nonce; the bridge replies with its own nonce and
+an HMAC-SHA-256 proof. The extension verifies it before returning its own proof.
+Both authenticate `tb-pair-v1:ROLE:CLIENT_NONCE:SERVER_NONCE` as UTF-8 with distinct
+roles (`bridge`, `extension`) and lowercase hex nonces. The key stays out of URLs,
+wire messages and build artifacts. Each side times out after five seconds.
+
+This authenticates the handshake, not subsequent frames or the software itself.
+It does not provide encryption or protect against an active local relay or processes
+able to read the profile or environment. The key is stored in profile-local extension
+storage, not an encrypted vault. Keep the existing HTTP authentication enabled.
 
 ### Error Codes
 
