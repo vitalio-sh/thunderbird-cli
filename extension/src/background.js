@@ -199,10 +199,16 @@ async function handleRequest({ method, path, body }) {
     }
     const messageId = openedComposers.get(tabId);
     if (access.accounts && messageId) await enforceAccountAccess(path, { messageId }, canSee);
-    const { type, identityId, to, cc, bcc, subject, isPlainText } = await messenger.compose.getComposeDetails(tabId);
-    if (access.accounts) await resolveIdentityId(identityId, canSee);
+    const { type, relatedMessageId, identityId, to, cc, bcc, subject, isPlainText } =
+      await messenger.compose.getComposeDetails(tabId);
+    if (access.accounts) {
+      if (relatedMessageId != null && relatedMessageId !== messageId) {
+        await enforceAccountAccess(path, { messageId: relatedMessageId }, canSee);
+      }
+      await resolveIdentityId(identityId, canSee);
+    }
     const files = await messenger.compose.listAttachments(tabId);
-    return { tabId, type, relatedMessageId: messageId, identityId, to, cc, bcc, subject, isPlainText,
+    return { tabId, type, relatedMessageId: relatedMessageId ?? null, identityId, to, cc, bcc, subject, isPlainText,
       attachments: files.map(({ name, size }) => ({ name, size })) };
   }
 
@@ -690,6 +696,7 @@ async function handleRequest({ method, path, body }) {
       }
       for (const file of replyFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {
+      openedComposers.set(tab.id, messageId);
       throw new Error(`Reply tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
     }
     if (send) {
@@ -727,6 +734,7 @@ async function handleRequest({ method, path, body }) {
       // Add files without replacing Thunderbird's native forwarding attachments.
       for (const file of forwardFiles) await messenger.compose.addAttachment(tab.id, { file });
     } catch (error) {
+      openedComposers.set(tab.id, messageId);
       throw new Error(`Forward tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
     }
     if (send) {

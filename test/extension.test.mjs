@@ -945,18 +945,38 @@ test("shared address resolves within visible accounts only",
   test("explicit To replaces recipients without rewriting body", update?.to[0] === args.to &&
     !update.cc.length && !update.bcc.length && !("body" in update) && !("plainTextBody" in update));
   const saved = messenger.compose.getComposeDetails;
-  messenger.compose.getComposeDetails = async () => ({ ...update, identityId: "id1", body: "private" });
+  let relatedMessageId = 700;
+  messenger.compose.getComposeDetails = async () => ({ ...update, relatedMessageId, identityId: "id1", body: "private" });
   messenger.compose.listAttachments = async () => [{ name: "test.txt", size: 2, data: "private" }];
   const inspect = () => handle("GET", "/compose/" + opened.tabId);
   test("unrelated tabs not available", (await notFound(() => handle("GET", "/compose/999")))?.code === "NOT_FOUND");
   const info = await inspect();
   test("metadata only", info.relatedMessageId === 700 && info.to[0] === args.to &&
     info.attachments[0].name === "test.txt" && !JSON.stringify(info).includes("private"));
+  relatedMessageId = undefined;
+  test("no invented link when Thunderbird reports none", (await inspect()).relatedMessageId === null);
+  relatedMessageId = 701;
+  test("recheck native message visibility", (await notFound(inspect))?.code === "NOT_FOUND");
+  storageData.accountAccess = { mode: "all" };
+  test("inspect reports Thunderbird's actual link", (await inspect()).relatedMessageId === 701);
+  relatedMessageId = undefined;
   storageData.accountAccess = { mode: "selected", accounts: ["account1"] };
   test("recheck original visibility", (await notFound(inspect))?.code === "NOT_FOUND");
   storageData.accountAccess = { mode: "selected", accounts: ["acct1", "account1"] };
   onTabRemoved(opened.tabId);
   test("closed tab forgotten", (await notFound(inspect))?.code === "NOT_FOUND");
+  const addAttachment = messenger.compose.addAttachment;
+  messenger.compose.addAttachment = async () => { throw new Error("attachment failed"); };
+  for (const [route, tabId] of [["/reply/custom", 2], ["/forward", 3]]) {
+    onTabRemoved(tabId); // Mock tabs reuse IDs across tests.
+    await assert.rejects(handle("POST", route, { messageId: 700, to: args.to, attachments: [pdf] }),
+      /is open but preparation failed/);
+    const inspectFailed = () => handle("GET", "/compose/" + tabId);
+    test(`${route} left open for inspection`, (await inspectFailed()).tabId === tabId);
+    onTabRemoved(tabId);
+    test(`${route} forgotten on close`, (await notFound(inspectFailed))?.code === "NOT_FOUND");
+  }
+  messenger.compose.addAttachment = addAttachment;
   messenger.compose.getComposeDetails = saved;
   delete messenger.compose.listAttachments;
 }

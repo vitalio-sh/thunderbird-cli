@@ -197,7 +197,9 @@ tb forward <messageId> [options]
 adds plain text above the quotation, preserving line breaks. Without `--inline`,
 the original message is forwarded as an attachment. Both modes default to a draft.
 If note insertion or attachment preparation fails, the compose window stays open
-for inspection; the command does not save or send it.
+for inspection; the command does not save or send it. For a failed reply or forward,
+use `tb inspect-compose` with the tab ID from the error. The related message ID
+comes from Thunderbird and is null when unavailable.
 
 ### Sending attachments (safe folder)
 

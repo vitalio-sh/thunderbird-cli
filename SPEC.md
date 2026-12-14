@@ -396,8 +396,10 @@ tb reply <messageId> [options]
   --send                   # send immediately
 
 # Overrides use POST /reply/custom, never --send. Requires a matching extension.
-tb inspect-compose <tabId> # GET /compose/:tabId, metadata only, for --open windows
-                           # tracked since this extension started; closed tabs are forgotten.
+tb inspect-compose <tabId> # GET /compose/:tabId, metadata only, for --open windows and
+                           # replies or forwards left open after preparation failed.
+                           # relatedMessageId comes from Thunderbird (null if unavailable).
+                           # Only tracked since startup; closed tabs are forgotten.
 
 # Forward
 tb forward <messageId> [options]
