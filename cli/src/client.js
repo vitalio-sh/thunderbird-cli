@@ -132,7 +132,7 @@ export function getConfig() {
 
 function pickFields(obj, fields) {
   const result = {};
-  for (const f of fields) {
+  for (const f of obj.error ? ["id", "error", "code"] : fields) {
     if (f in obj) result[f] = obj[f];
   }
   return result;

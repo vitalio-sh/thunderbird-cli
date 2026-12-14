@@ -525,6 +525,10 @@ test(
   (r) => r.success && r.inline === false
 );
 
+for (const args of [{ messageIds: [], read: true }, { messageIds: [1] }, { messageIds: [1], addTags: [] }]) {
+  test("email_mark rejects empty updates", await client.callTool("email_mark", args),
+    (r) => r.code === "INVALID_ARGS");
+}
 test(
   "email_mark read",
   await client.callTool("email_mark", { messageIds: [1], read: true }),

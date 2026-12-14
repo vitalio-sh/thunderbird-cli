@@ -263,6 +263,19 @@ test("falls back to getFull headers when getRaw fails", t6.thread.some((m) => m.
 let missingErr = null;
 try { await handle("GET", "/messages/999/thread"); } catch (e) { missingErr = e; }
 test("unknown message still reports an error", missingErr?.message.includes("not found"));
+{
+  store.set(70, { header: header(70, { subject: "", headerMessageId: "" }) });
+  const result = await handle("GET", "/messages/70/thread");
+  test("thread keeps an unindexed original", result.count === 1 &&
+    result.thread[0].id === 70 && result.thread[0].threadMatch === "original");
+  store.set(70, { header: header(70), full: {} });
+  let err;
+  try { await handle("GET", "/messages/70/thread"); } catch (e) { err = e; }
+  test("missing thread headers are reported", /header lookup failed/.test(err?.message));
+  store.delete(70);
+  const none = await handle("POST", "/contacts/search", { limit: 0 });
+  test("zero contact limit needs no address book lookup", none.length === 0);
+}
 
 // ─── Recent ─────────────────────────────────────────────────────────
 
@@ -614,6 +627,14 @@ const parts = ctx.extractParts({ contentType: "multipart/mixed", parts: [
 ] });
 test("text attachments stay out of the body", parts.text === "real body" && parts.html === "");
 test("text attachments are listed", parts.attachments.map((a) => a.partName).join() === "1.2,1.3");
+{
+  const detached = ctx.extractParts({ parts: [
+    { name: "notes.txt", contentType: "text/plain", body: "not the message" },
+    { headers: { "content-disposition": ["  attachment"] }, contentType: "text/html", body: "not the message" },
+  ] });
+  test("attachments without part IDs stay separate", detached.attachments.length === 2 &&
+    detached.text === "" && detached.html === "");
+}
 
 calls.compose.length = 0;
 await handle("POST", "/reply", { messageId: 5, body: "Thanks!", draft: true });
@@ -994,6 +1015,7 @@ class FixtureDOMParser {
 ctx.DOMParser = FixtureDOMParser;
 const toText = (html) => ctx.htmlToText(html);
 for (const [label, html, expected] of [
+  ["preformatted whitespace", "<p>Example</p><pre>  a  b\n\n\n  c</pre>", "Example\n\n  a  b\n\n\n  c"],
   ["paragraphs, line breaks, lists and entities",
     "<p>Hello&nbsp;<b>World</b></p><p>Line 1<br>Line 2</p><ul><li>One</li><li>Two</li></ul><h2>End</h2>",
     "Hello World\n\nLine 1\nLine 2\n\n- One\n- Two\n\nEnd"],

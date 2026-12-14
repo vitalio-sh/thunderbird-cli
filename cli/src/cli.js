@@ -262,7 +262,7 @@ program
     const g = program.opts();
     const body = {
       query,
-      limit: parseInt(opts.limit),
+      limit: parseCount(opts.limit, "--limit"),
     };
     if (opts.account) body.accountId = opts.account;
     if (opts.folder) body.folderId = opts.folder;
@@ -276,8 +276,8 @@ program
     if (opts.since) body.fromDate = parseRelativeDate(opts.since);
     if (opts.until) body.toDate = parseRelativeDate(opts.until);
     if (opts.hasAttachment) body.hasAttachment = true;
-    if (opts.sizeMin) body.sizeMin = parseInt(opts.sizeMin);
-    if (opts.sizeMax) body.sizeMax = parseInt(opts.sizeMax);
+    if (opts.sizeMin !== undefined) body.sizeMin = parseCount(opts.sizeMin, "--size-min");
+    if (opts.sizeMax !== undefined) body.sizeMax = parseCount(opts.sizeMax, "--size-max");
     if (opts.includeJunk) body.includeJunk = true;
 
     const data = await api("POST", "/messages/search", body, getTimeout(g));
@@ -299,11 +299,11 @@ program
     const g = program.opts();
     const body = {
       folderId,
-      limit: parseInt(opts.limit),
+      limit: parseCount(opts.limit, "--limit"),
     };
     if (opts.unread) body.unreadOnly = true;
     if (opts.flagged) body.flagged = true;
-    if (opts.offset) body.offset = parseInt(opts.offset);
+    if (opts.offset !== undefined) body.offset = parseCount(opts.offset, "--offset");
     if (opts.sort) body.sort = opts.sort;
     if (opts.sortOrder) body.sortOrder = opts.sortOrder;
 
@@ -389,8 +389,8 @@ program
   .action(run(async (opts) => {
     const g = program.opts();
     const body = {
-      hours: parseInt(opts.hours),
-      limit: parseInt(opts.limit),
+      hours: parseCount(opts.hours, "--hours"),
+      limit: parseCount(opts.limit, "--limit"),
     };
     if (opts.unread) body.unreadOnly = true;
     if (opts.account) body.accountId = opts.account;
@@ -768,7 +768,7 @@ program
       body.messageId = parseMessageId(messageId);
     } else if (opts.folder) {
       body.folderId = opts.folder;
-      if (opts.limit) body.limit = parseInt(opts.limit);
+      if (opts.limit !== undefined) body.limit = parseCount(opts.limit, "--limit");
     }
     const data = await api("POST", "/messages/fetch", body, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
@@ -797,7 +797,7 @@ program
     if (opts.book || opts.limit) {
       const body = {};
       if (opts.book) body.book = opts.book;
-      if (opts.limit) body.limit = parseInt(opts.limit);
+      if (opts.limit !== undefined) body.limit = parseCount(opts.limit, "--limit");
       const data = await api("POST", "/contacts/search", body, getTimeout(g));
       output(data, g.format, getOutputOpts(g));
     } else {
@@ -817,7 +817,7 @@ program
     const g = program.opts();
     const body = { query };
     if (opts.book) body.book = opts.book;
-    if (opts.limit) body.limit = parseInt(opts.limit);
+    if (opts.limit !== undefined) body.limit = parseCount(opts.limit, "--limit");
     const data = await api("POST", "/contacts/search", body, getTimeout(g));
     output(data, g.format, getOutputOpts(g));
   }));
