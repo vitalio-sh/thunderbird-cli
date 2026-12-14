@@ -18,6 +18,7 @@ async function render() {
     box.append(label);
   }
   document.getElementById("allowSend").checked = (await loadSendPolicy()).allowSend;
+  document.getElementById("blockMailboxWrites").checked = await mailboxWritesBlocked();
   if (access.mode === "invalid") {
     setStatus("The saved setting was unreadable, so all accounts were blocked. Choose and save again.");
   }
@@ -49,6 +50,7 @@ async function save() {
   await messenger.storage.local.set({
     [ACCOUNT_ACCESS_KEY]: value,
     [SEND_POLICY_KEY]: { allowSend: document.getElementById("allowSend").checked },
+    [BLOCK_MAILBOX_WRITES_KEY]: document.getElementById("blockMailboxWrites").checked,
   });
   setStatus("Saved. Applies to the next request.");
 }

@@ -15,6 +15,11 @@ tb [command] [options]
 
 ## Connection & Status
 
+In the add-on options, **Block changes to existing mail, folders and tags** is off by default.
+When enabled, the extension rejects message and folder mutations and tag changes, including
+bulk operations, with `MAILBOX_WRITES_BLOCKED`. Check `GET /access` for `mailboxWritesBlocked`.
+This does not prevent saving drafts or change the independent send setting.
+
 ```bash
 tb health                  # check bridge + extension status
 tb bridge-status           # bridge-only status (works without extension)

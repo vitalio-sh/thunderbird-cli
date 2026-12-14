@@ -587,6 +587,7 @@ covered by it.
 | `TIMEOUT` | Request to extension timed out (bridge answers HTTP 504 with this code) |
 | `NOT_FOUND` | Message/folder/account not found |
 | `INVALID_ARGS` | Bad CLI arguments |
+| `MAILBOX_WRITES_BLOCKED` | User blocked mailbox changes in the Thunderbird add-on options |
 | `THUNDERBIRD_ERROR` | Error from Thunderbird messenger API |
 
 ### Bridge Protocol (HTTP ↔ WebSocket)

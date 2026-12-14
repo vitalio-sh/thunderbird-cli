@@ -151,6 +151,12 @@ if (typeof messenger !== "undefined" && messenger.idle?.onStateChanged) {
 
 // ─── Request Router ─────────────────────────────────────────────────
 
+// Includes the destinations of CLI operations that expand into several API calls.
+const MAILBOX_WRITES = new Set([
+  "/messages/archive", "/messages/move", "/messages/copy", "/messages/delete", "/messages/update",
+  "/bulk/delete", "/bulk/tag", "/tags/create", "/folders/create", "/folders/rename", "/folders/delete",
+]);
+
 async function handleRequest({ method, path, body }) {
   if (body != null) {
     if (typeof body !== "object" || Array.isArray(body)) throw invalidArgs("body must be an object");
@@ -163,6 +169,12 @@ async function handleRequest({ method, path, body }) {
         (body.messageIds !== undefined && (!Array.isArray(body.messageIds) || !body.messageIds.every(validId)))) {
       throw invalidArgs("message IDs must be positive integers");
     }
+  }
+
+  if (method === "POST" && MAILBOX_WRITES.has(path) && await mailboxWritesBlocked()) {
+    throw Object.assign(new Error("Mailbox changes are blocked in the Thunderbird AI Bridge options."), {
+      code: "MAILBOX_WRITES_BLOCKED",
+    });
   }
 
   // ─── Account access (#18) ───────────────────────────────────────
@@ -179,7 +191,8 @@ async function handleRequest({ method, path, body }) {
     ), { code: "SEND_DISABLED" });
   }
   if (path === "/access" && method === "GET") {
-    return { mode: access.mode, accounts: access.accounts ? [...access.accounts] : "all", sendAllowed: sendPolicy.allowSend };
+    return { mode: access.mode, accounts: access.accounts ? [...access.accounts] : "all",
+      sendAllowed: sendPolicy.allowSend, mailboxWritesBlocked: await mailboxWritesBlocked() };
   }
 
   // Health

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optionally block agent changes to existing mail, folders and tags in Thunderbird's add-on options. Off by default; draft preparation and send policy are unchanged.
+
 ## [1.3.0] — 2026-12-03
 
 npm packages 1.3.0; Thunderbird extension 2.3.0. **Default reads no longer include the HTML** (see Changed); the search, read and HTML-to-text fixes need the new add-on.

@@ -55,3 +55,16 @@ async function loadSendPolicy() {
     return { allowSend: false };
   }
 }
+
+// An absent setting preserves existing installations. An unreadable one does not authorize writes.
+const BLOCK_MAILBOX_WRITES_KEY = "blockMailboxWrites";
+
+async function mailboxWritesBlocked() {
+  try {
+    const stored = await messenger.storage.local.get(BLOCK_MAILBOX_WRITES_KEY);
+    const value = stored[BLOCK_MAILBOX_WRITES_KEY];
+    return value !== undefined && value !== false;
+  } catch {
+    return true;
+  }
+}
