@@ -624,21 +624,63 @@ async function handleRequest({ method, path, body }) {
   // ─── Reply ──────────────────────────────────────────────────────
 
   if (path === "/reply" && method === "POST") {
-    const { messageId, body: replyBody = "", replyAll = false, isHTML = false,
+    const { messageId, body: bodyText, html: htmlText, replyAll = false, isHTML = false,
             send = false, draft = false, open = false } = body;
+    // `html` may carry the HTML body itself, or be the boolean alias of `isHTML`
+    // (the spelling MCP email_compose already uses). Conflicting spellings fail closed.
+    let replyBody = bodyText === undefined ? "" : bodyText;
+    let replyIsHTML = isHTML;
+    if (typeof htmlText === "string") {
+      if (bodyText !== undefined && bodyText !== htmlText) {
+        throw invalidArgs("body and html must not carry different reply text");
+      }
+      replyBody = htmlText;
+      replyIsHTML = true;
+    } else if (typeof htmlText === "boolean") {
+      if (body.isHTML !== undefined && body.isHTML !== htmlText) {
+        throw invalidArgs("html and isHTML must not disagree");
+      }
+      replyIsHTML = htmlText;
+    } else if (htmlText !== undefined) {
+      throw invalidArgs("html must be a string or boolean");
+    }
     if (!Number.isSafeInteger(messageId) || typeof replyBody !== "string") {
       throw invalidArgs("positive messageId and string body required");
     }
+    // Optional sender/recipient overrides. `from` is the CLI/MCP spelling of
+    // `identityId`; both may be an identity ID or the identity's email address.
+    if (body.identityId !== undefined && body.from !== undefined && body.identityId !== body.from) {
+      throw invalidArgs("identityId and from must not disagree");
+    }
+    const requestedIdentity = body.identityId !== undefined ? body.identityId : body.from;
+    if (requestedIdentity !== undefined &&
+        (typeof requestedIdentity !== "string" || !requestedIdentity.trim())) {
+      throw invalidArgs("identityId/from must be a non-empty string");
+    }
+    const to = normalizeRecipients(body.to, "to");
+    const cc = normalizeRecipients(body.cc, "cc", { allowEmpty: true });
     const replyFiles = decodeAttachments(body.attachments); // validate before opening a tab
+    // Resolve (and account-check) the identity before opening a tab, so a bad or
+    // hidden sender never creates a composer.
+    const identityId = requestedIdentity === undefined
+      ? undefined : await resolveIdentityId(requestedIdentity, canSee);
+    const overrides = {};
+    if (identityId !== undefined) overrides.identityId = identityId;
+    if (to !== undefined) overrides.to = to.recipients;
+    if (cc !== undefined) overrides.cc = cc.recipients;
     const type = replyAll ? "replyToAll" : "replyToSender";
-    // Open the native reply first so Thunderbird builds the quotation, then prepend our text.
+    // Open the native reply first so Thunderbird builds the quotation (and the
+    // threading headers), then apply any overrides and prepend our text.
     // Passing a body to beginReply replaces the whole body and drops the quote.
-    const tab = await messenger.compose.beginReply(messageId, type, isHTML ? { isPlainText: false } : {});
+    const tab = await messenger.compose.beginReply(messageId, type, replyIsHTML ? { isPlainText: false } : {});
     try {
+      if (Object.keys(overrides).length) {
+        await messenger.compose.setComposeDetails(tab.id, overrides);
+      }
       const original = await messenger.compose.getComposeDetails(tab.id);
       if (replyBody && !original.isPlainText) {
         let html;
-        if (isHTML) {
+        if (replyIsHTML) {
           // Parse into a separate inert document and import the nodes (no innerHTML).
           const doc = new DOMParser().parseFromString("", "text/html");
           const intro = doc.createElement("div");
@@ -656,17 +698,29 @@ async function handleRequest({ method, path, body }) {
     } catch (error) {
       throw new Error(`Reply tab ${tab.id} is open but preparation failed; inspect it before retrying: ${error.message}`);
     }
+    // Fail closed: re-read the composer and check every requested sender/recipient
+    // override before anything is sent or saved. Changing the identity can make
+    // Thunderbird add its automatic Cc, and a silent mismatch here would mail the
+    // wrong people. On divergence the tab stays open for inspection.
+    let verified;
+    try {
+      verified = await verifyReplyDetails(tab.id, { identityId, to, cc });
+    } catch (error) {
+      if (error.code) throw error;
+      throw new Error(`Reply tab ${tab.id} is open but verification failed; inspect it before retrying: ${error.message}`);
+    }
+    const details = verified && Object.keys(verified).length ? { details: verified } : {};
     if (send) {
       await messenger.compose.sendMessage(tab.id, { mode: "sendNow" });
-      return { success: true, action: "sent" };
+      return { success: true, action: "sent", ...details };
     }
     if (open) {
-      return { success: true, action: "draft_opened", tabId: tab.id };
+      return { success: true, action: "draft_opened", tabId: tab.id, ...details };
     }
     // Default: save as draft and close
     await messenger.compose.saveMessage(tab.id, { mode: "draft" });
     await messenger.tabs.remove(tab.id);
-    return { success: true, action: "draft_saved" };
+    return { success: true, action: "draft_saved", ...details };
   }
 
   // ─── Forward ────────────────────────────────────────────────────
@@ -908,6 +962,97 @@ async function resolveIdentityId(value, canSee = () => true) {
     throw Object.assign(new Error(`No sender identity with address ${value}. List identities with \`tb identities\` or email_stats.`), { code: "NOT_FOUND" });
   }
   throw invalidArgs(`address ${value} belongs to several identities (${matches.map((i) => i.id).join(", ")}); pass the identity ID`);
+}
+
+/**
+ * Split an address list on commas/semicolons that are not inside a quoted display
+ * name, e.g. `"Doe, Jane" <jane@example.com>, bob@example.com`.
+ */
+function splitAddressList(value) {
+  const parts = [];
+  let current = "", quoted = false;
+  for (const ch of value) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && (ch === "," || ch === ";")) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  parts.push(current);
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+/**
+ * Validate a requested To/Cc override: a string, a comma-separated string, or an
+ * array of those. Returns the recipient strings to hand Thunderbird plus the bare
+ * addresses (lowercased) to verify against afterwards. `undefined` means "leave
+ * Thunderbird's native reply recipients alone"; an explicit empty Cc clears it.
+ */
+function normalizeRecipients(value, label, { allowEmpty = false } = {}) {
+  if (value === undefined) return undefined;
+  const entries = Array.isArray(value) ? value : [value];
+  if (entries.some((entry) => typeof entry !== "string" || /[\x00-\x1f\x7f]/.test(entry))) {
+    throw invalidArgs(`${label} must be an address string or a list of address strings`);
+  }
+  const recipients = entries.flatMap(splitAddressList);
+  const addresses = recipients.map((recipient) => {
+    const address = (recipient.match(/<([^<>]+)>/)?.[1] ?? recipient).trim().toLowerCase();
+    if (!/^[^\s@<>;,]+@[^\s@<>;,]+$/.test(address)) {
+      throw invalidArgs(`${label} contains an invalid address: ${recipient}`);
+    }
+    return address;
+  });
+  if (!allowEmpty && recipients.length === 0) {
+    throw invalidArgs(`${label} must name at least one recipient`);
+  }
+  return { recipients, addresses };
+}
+
+/** Bare addresses of whatever Thunderbird reports, for comparison; unparsable stays as-is. */
+function reportedAddresses(value) {
+  if (value === undefined || value === null) return [];
+  const entries = Array.isArray(value) ? value : [value];
+  return entries.flatMap((entry) => splitAddressList(String(entry)))
+    .map((recipient) => (recipient.match(/<([^<>]+)>/)?.[1] ?? recipient).trim().toLowerCase());
+}
+
+const sameAddresses = (a, b) => {
+  const left = [...new Set(a)].sort(), right = [...new Set(b)].sort();
+  return left.length === right.length && left.every((address, i) => address === right[i]);
+};
+
+/**
+ * Re-read the reply composer and confirm the requested identity/To/Cc are exactly
+ * what Thunderbird will use. Only fields the caller asked to override are checked.
+ * Throws THUNDERBIRD_ERROR on any divergence, before send/save.
+ */
+async function verifyReplyDetails(tabId, { identityId, to, cc }) {
+  const actual = await messenger.compose.getComposeDetails(tabId);
+  const mismatches = [];
+  if (identityId !== undefined && actual.identityId !== identityId) {
+    mismatches.push(`identity: requested ${identityId}, composer has ${actual.identityId ?? "(none)"}`);
+  }
+  for (const [label, requested, reported] of [["to", to, actual.to], ["cc", cc, actual.cc]]) {
+    if (requested === undefined) continue;
+    const actualAddresses = reportedAddresses(reported);
+    if (!sameAddresses(requested.addresses, actualAddresses)) {
+      mismatches.push(
+        `${label}: requested [${requested.addresses.join(", ")}], composer has [${actualAddresses.join(", ")}]`);
+    }
+  }
+  if (mismatches.length) {
+    throw Object.assign(new Error(
+      `Reply tab ${tabId} does not match the requested sender/recipients (${mismatches.join("; ")}); ` +
+      "nothing was sent or saved. Inspect the open composer before retrying."
+    ), { code: "THUNDERBIRD_ERROR" });
+  }
+  const details = {};
+  for (const key of ["identityId", "from", "to", "cc"]) {
+    if (actual[key] !== undefined) details[key] = actual[key];
+  }
+  return details;
 }
 
 /** With restricted access, never fall back to Thunderbird's default identity in a hidden account. */

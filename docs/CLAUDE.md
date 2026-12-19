@@ -72,7 +72,7 @@ tb download-status <messageId>        # check: full | headers_only
 tb contacts-search "john"
 tb contact <contactId>
 
-# Identities (for --from flag in compose)
+# Identities (for --from flag in compose/reply)
 tb identities
 ```
 

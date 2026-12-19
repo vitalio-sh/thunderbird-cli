@@ -399,13 +399,35 @@ export const tools = [
   {
     name: "email_reply",
     description:
-      "Reply to a message. Default mode is 'draft'. Use mode='send' for immediate send. Set replyAll=true to reply to all recipients.",
+      "Reply to a message, keeping Thunderbird's native quotation and threading. Default mode is 'draft'. Use mode='send' for immediate send. Set replyAll=true to reply to all recipients. Optionally override the sender identity (from) and the To/Cc recipients; requested overrides are verified against the composer before anything is sent or saved, and a mismatch aborts with the composer left open.",
     inputSchema: {
       type: "object",
       properties: {
         messageId: { type: "integer", minimum: 1, description: "Message ID to reply to" },
         body: { type: "string", description: "Reply body" },
+        html: {
+          type: "boolean",
+          description: "Treat body as HTML",
+          default: false,
+        },
         replyAll: { type: "boolean", description: "Reply to all recipients" },
+        from: {
+          type: "string",
+          description:
+            "Override sender: an identity's email address (e.g. me@example.com) or its identity ID. email_stats lists each account's identities (id, email, name). Omit to keep the identity Thunderbird chose for the reply.",
+        },
+        to: {
+          type: ["string", "array"],
+          items: { type: "string" },
+          description:
+            "Override To recipient(s): a comma-separated string or a list of addresses. Omit to keep the native reply recipients.",
+        },
+        cc: {
+          type: ["string", "array"],
+          items: { type: "string" },
+          description:
+            "Override Cc recipient(s): a comma-separated string or a list of addresses. An empty string or empty list clears Cc. Omit to keep the native reply Cc.",
+        },
         attachments: {
           type: "array",
           maxItems: 20,
@@ -424,10 +446,14 @@ export const tools = [
     },
     handler: async (args, api) => {
       const payload = {
-        messageId: args.messageId,
+        messageId: msgId(args.messageId),
         body: args.body,
         replyAll: args.replyAll || false,
+        isHTML: args.html || false,
       };
+      if (args.from !== undefined) payload.identityId = args.from;
+      if (args.to !== undefined) payload.to = args.to;
+      if (args.cc !== undefined) payload.cc = args.cc;
       const attachments = loadAttachments(args.attachments);
       if (attachments) payload.attachments = attachments;
       const mode = args.mode || "draft";

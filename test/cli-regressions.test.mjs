@@ -99,6 +99,14 @@ console.log("\n\x1b[1mReply\x1b[0m");
 seen = since();
 await tb("reply", "5", "--body", "<b>hi</b>", "--html");
 test("reply --html sends isHTML", seen().find((q) => q.path === "/reply")?.body.isHTML === true);
+seen = since();
+await tb("reply", "5", "--body", "hi", "--from", "me@example.com",
+  "--to", "alice@example.com, bob@example.com", "--cc", "");
+const replyOverride = seen().find((q) => q.path === "/reply")?.body;
+test("reply --from/--to/--cc are sent (empty --cc clears Cc)",
+  replyOverride?.identityId === "me@example.com" &&
+  replyOverride?.to === "alice@example.com, bob@example.com" && replyOverride?.cc === "",
+  JSON.stringify(replyOverride));
 
 console.log("\n\x1b[1mAttachment export\x1b[0m");
 const dir = join(HOME, "dl");
