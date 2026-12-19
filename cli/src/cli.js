@@ -619,6 +619,9 @@ program
   .option("--body <text>", "reply text")
   .option("--body-file <path>", "read reply from file")
   .option("--all", "reply to all")
+  .option("--from <identity>", "override sender identity: email address or ID (see tb identities)")
+  .option("--to <address>", "override recipient(s), comma-separated")
+  .option("--cc <address>", "override CC recipient(s), comma-separated (empty string clears CC)")
   .option("--html", "body is HTML")
   .option("--attach <name>", "attach a file from the attachments folder (repeatable; see tb attachable)", (v, acc) => [...acc, v], [])
   .option("--draft", "save as draft (default)")
@@ -638,6 +641,9 @@ program
       replyAll: opts.all || false,
       isHTML: opts.html || false,
     };
+    if (opts.from !== undefined) payload.identityId = opts.from;
+    if (opts.to !== undefined) payload.to = opts.to;
+    if (opts.cc !== undefined) payload.cc = opts.cc;
 
     const attachments = loadAttachments(opts.attach);
     if (attachments) payload.attachments = attachments;

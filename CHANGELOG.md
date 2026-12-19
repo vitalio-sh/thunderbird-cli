@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Reply sender/recipient overrides: CLI `tb reply --from/--to/--cc`, MCP `email_reply` `from`/`to`/`cc`/`html`, and `POST /reply` `identityId`/`from`, `to`, `cc`, `html`. The native `beginReply` quotation and threading are preserved, overrides are applied with `setComposeDetails`, and the requested identity/To/Cc are verified against the composer before anything is sent or saved; a mismatch aborts with the composer left open. An explicit empty Cc clears it.
+
 ## [1.3.0] — 2026-12-03
 
 npm packages 1.3.0; Thunderbird extension 2.3.0. **Default reads no longer include the HTML** (see Changed); the search, read and HTML-to-text fixes need the new add-on.

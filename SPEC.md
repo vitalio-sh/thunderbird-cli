@@ -389,6 +389,9 @@ tb reply <messageId> [options]
   --body-file <path>       # read body from file
   --html                   # HTML reply
   --all                    # reply to all
+  --from <identity>        # override sender: identity email address or ID
+  --to <address>           # override recipient(s), comma-separated
+  --cc <address>           # override CC recipient(s); --cc "" clears CC
   --draft                  # save as draft (default)
   --open                   # open in Thunderbird compose window
   --send                   # send immediately
@@ -402,6 +405,17 @@ tb forward <messageId> [options]
   --open
   --send
 ```
+
+`POST /reply` accepts optional `identityId` (or its alias `from`: an identity ID or
+the identity's email address), `to` and `cc` (a comma-separated string or a list of
+addresses; an explicit empty `cc` clears Cc), plus `body` with `isHTML`, an `html`
+string body, or `html: true` as the boolean alias of `isHTML`, and `attachments`.
+The reply is opened with `messenger.compose.beginReply()` on the original message
+first — preserving Thunderbird's quotation and threading — and any sender/recipient
+overrides are applied afterwards with `setComposeDetails()`. Before sending or
+saving, the add-on re-reads the composer and verifies every requested identity/To/Cc
+value; a divergence fails with `THUNDERBIRD_ERROR`, leaves the composer open, and
+sends/saves nothing. MCP exposes the same options as `email_reply` `from`/`to`/`cc`/`html`.
 
 `POST /forward` accepts optional boolean `inline` (default `false`), also exposed
 as MCP `email_forward.inline`. Inline mode uses `beginForward(..., "forwardInline")`

@@ -21,6 +21,7 @@ const WS_PORT = 19801;
 
 const updates = [];
 const composeBodies = [];
+const replyBodies = [];
 let passed = 0,
   failed = 0;
 const failures = [];
@@ -139,7 +140,10 @@ function handle({ method, path, body }) {
     composeBodies.push(body);
     return { success: true, action: body?.send ? "sent" : body?.open ? "draft_opened" : "draft_saved" };
   }
-  if (path === "/reply") return { success: true, action: body?.send ? "sent" : "draft_saved" };
+  if (path === "/reply") {
+    replyBodies.push(body);
+    return { success: true, action: body?.send ? "sent" : "draft_saved" };
+  }
   if (path === "/forward") return { success: true, action: body?.send ? "sent" : "draft_saved", inline: body?.inline === true };
   if (path === "/stats")
     return { totalAccounts: 1, totalUnread: 5, totalMessages: 100, accounts: [] };
@@ -507,6 +511,21 @@ test(
   "email_reply --send",
   await client.callTool("email_reply", { messageId: 1, body: "Thanks", mode: "send" }),
   (r) => r.action === "sent"
+);
+test(
+  "email_reply from/to/cc/html overrides",
+  await client.callTool("email_reply", {
+    messageId: 1, body: "<p>Thanks</p>", html: true, from: "me@example.com",
+    to: ["alice@example.com", "bob@example.com"], cc: "carol@example.com",
+  }),
+  (r) => r.success && replyBodies.at(-1)?.identityId === "me@example.com" &&
+    JSON.stringify(replyBodies.at(-1)?.to) === '["alice@example.com","bob@example.com"]' &&
+    replyBodies.at(-1)?.cc === "carol@example.com" && replyBodies.at(-1)?.isHTML === true
+);
+test(
+  "email_reply empty cc clears Cc",
+  await client.callTool("email_reply", { messageId: 1, body: "Thanks", cc: [] }),
+  (r) => r.success && JSON.stringify(replyBodies.at(-1)?.cc) === "[]"
 );
 
 test(

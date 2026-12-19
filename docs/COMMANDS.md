@@ -177,6 +177,9 @@ tb reply <messageId> [options]
   --body <text>            # reply text
   --body-file <path>       # read from file
   --all                    # reply to all
+  --from <identity>        # override sender: identity email address or ID (see: tb identities)
+  --to <address>           # override recipient(s), comma-separated
+  --cc <address>           # override CC recipient(s); --cc "" clears CC
   --html                   # body is HTML (keeps the quoted original)
   --attach <name>          # repeatable
   --draft / --open / --send
@@ -187,6 +190,19 @@ tb forward <messageId> [options]
   --inline                 # native inline forward; default: attached message
   --attach <name>          # repeatable; preserves native forwarding attachments
   --draft / --open / --send
+```
+
+A reply always starts as Thunderbird's native reply to the original message, so the
+quotation and threading headers are preserved. `--from` / `--to` / `--cc` are applied
+to that composer afterwards; before anything is sent or saved, the requested sender
+identity and To/Cc addresses are re-read from the composer and checked. On any
+mismatch the command fails and the composer stays open for inspection — nothing is
+sent or saved. For example, to reply from a specific identity to a corrected
+recipient list, as a draft:
+
+```bash
+tb reply 123 --body "Thanks" --from me@example.com \
+  --to "alice@example.com, bob@example.com" --cc carol@example.com
 ```
 
 `tb forward --inline` keeps Thunderbird's quoted message and attachments. `--body`

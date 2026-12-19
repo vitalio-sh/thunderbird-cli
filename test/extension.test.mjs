@@ -768,6 +768,127 @@ await handle("POST", "/reply", { messageId: 5, body: "see attached", attachments
 const ops = calls.compose.map((c) => c.op);
 test("reply adds attachments after preparing the quoted body",
   ops.indexOf("insert") >= 0 && ops.indexOf("addAttachment") > ops.indexOf("insert") && calls.compose.find((c) => c.op === "addAttachment")?.att.file.name === "invoice.pdf");
+// ─── Reply sender/recipient overrides ───────────────────────────────
+{
+  const savedCompose = { ...messenger.compose }, savedTabs = { ...messenger.tabs };
+  let details, sabotage = null;
+  messenger.compose.beginReply = async (messageId, type, beginDetails) => {
+    calls.compose.push({ op: "beginReply", messageId, type, details: beginDetails });
+    details = { identityId: "id3", to: ["sender@example.com"], cc: ["old@example.com"],
+      isPlainText: beginDetails?.isPlainText !== false };
+    return { id: 2 };
+  };
+  messenger.compose.setComposeDetails = async (tabId, setDetails) => {
+    calls.compose.push({ op: "set", tabId, details: setDetails });
+    Object.assign(details, setDetails);
+    if (sabotage === "identity") details.identityId = "id3";
+    if (sabotage === "to") details.to = ["someone-else@example.com"];
+    if (sabotage === "cc") details.cc = [...details.cc, "auto@example.com"];
+  };
+  messenger.compose.getComposeDetails = async () => ({ ...details });
+  messenger.compose.saveMessage = async () => { calls.compose.push({ op: "saveMessage" }); };
+  messenger.compose.sendMessage = async () => { calls.compose.push({ op: "sendMessage" }); };
+  messenger.tabs.remove = async () => { calls.compose.push({ op: "close" }); };
+  try {
+    calls.compose.length = 0;
+    const overridden = await handle("POST", "/reply", {
+      messageId: 5, body: "see attached", attachments: [pdf], draft: true,
+      from: "id1", to: "Alice <alice@example.com>, bob@example.com",
+      cc: ["Carol <carol@example.com>"],
+    });
+    const begin = calls.compose.find((c) => c.op === "beginReply");
+    const set = calls.compose.find((c) => c.op === "set");
+    const replyOps = calls.compose.map((c) => c.op);
+    test("reply overrides are not passed to beginReply (native quote/threading kept)",
+      begin?.messageId === 5 && !("identityId" in begin.details) && !("to" in begin.details) &&
+      !("cc" in begin.details) && !("plainTextBody" in begin.details) && !("body" in begin.details));
+    test("reply from/to/cc apply via setComposeDetails after beginReply, before body/attachments",
+      set?.tabId === 2 && set.details.identityId === "id1" &&
+      JSON.stringify(set.details.to) === '["Alice <alice@example.com>","bob@example.com"]' &&
+      JSON.stringify(set.details.cc) === '["Carol <carol@example.com>"]' &&
+      replyOps.indexOf("set") > replyOps.indexOf("beginReply") &&
+      replyOps.indexOf("set") < replyOps.indexOf("insert") &&
+      replyOps.indexOf("set") < replyOps.indexOf("addAttachment"));
+    test("verified reply reports the composer identity/to/cc and saves the draft",
+      overridden.action === "draft_saved" && overridden.details?.identityId === "id1" &&
+      JSON.stringify(overridden.details?.to) === '["Alice <alice@example.com>","bob@example.com"]' &&
+      JSON.stringify(overridden.details?.cc) === '["Carol <carol@example.com>"]' &&
+      replyOps.includes("saveMessage") && replyOps.includes("close"));
+
+    calls.compose.length = 0;
+    const cleared = await handle("POST", "/reply", { messageId: 5, body: "x", cc: "", draft: true });
+    test("explicit empty cc clears the native reply Cc",
+      JSON.stringify(calls.compose.find((c) => c.op === "set")?.details.cc) === "[]" &&
+      JSON.stringify(cleared.details?.cc) === "[]");
+
+    {
+      const savedList = messenger.accounts.list;
+      messenger.accounts.list = async () => [
+        { id: "account1", identities: [{ id: "id1", email: "me@example.com" }] },
+      ];
+      try {
+        calls.compose.length = 0;
+        await handle("POST", "/reply", { messageId: 5, body: "x", from: "ME@example.com", draft: true });
+        test("reply from resolves an identity email address case-insensitively",
+          calls.compose.find((c) => c.op === "set")?.details.identityId === "id1");
+      } finally {
+        messenger.accounts.list = savedList;
+      }
+    }
+
+    calls.compose.length = 0;
+    await handle("POST", "/reply", { messageId: 5, html: "", identityId: "id1", draft: true });
+    test("html string body opens an HTML native reply",
+      calls.compose.find((c) => c.op === "beginReply")?.details.isPlainText === false);
+
+    for (const [label, bad, code] of [
+      ["conflicting identityId/from", { identityId: "id1", from: "id2" }, "INVALID_ARGS"],
+      ["empty from", { from: "" }, "INVALID_ARGS"],
+      ["unknown from", { from: "nobody@example.com" }, "NOT_FOUND"],
+      ["invalid to", { to: "not-an-address" }, "INVALID_ARGS"],
+      ["empty to", { to: [] }, "INVALID_ARGS"],
+      ["non-string cc entry", { cc: [42] }, "INVALID_ARGS"],
+      ["conflicting body/html", { body: "text", html: "<p>html</p>" }, "INVALID_ARGS"],
+      ["conflicting html/isHTML", { body: "text", html: true, isHTML: false }, "INVALID_ARGS"],
+    ]) {
+      calls.compose.length = 0;
+      let error;
+      try { await handle("POST", "/reply", { messageId: 5, body: "x", ...bad }); } catch (e) { error = e; }
+      test(`reply rejects ${label} before opening a compose tab`,
+        error?.code === code && calls.compose.length === 0, error?.message);
+    }
+
+    storageData.sendPolicy = { allowSend: true };
+    for (const field of ["identity", "to", "cc"]) {
+      sabotage = field;
+      calls.compose.length = 0;
+      let error;
+      try {
+        await handle("POST", "/reply", { messageId: 5, body: "x", send: true,
+          from: "id1", to: "alice@example.com", cc: "carol@example.com" });
+      } catch (e) { error = e; }
+      test(`reply ${field} divergence aborts before send/save/close`,
+        error?.code === "THUNDERBIRD_ERROR" && /nothing was sent or saved/.test(error.message) &&
+        !calls.compose.some((c) => ["sendMessage", "saveMessage", "close"].includes(c.op)),
+        error?.message);
+    }
+    sabotage = "cc";
+    calls.compose.length = 0;
+    let draftError;
+    try {
+      await handle("POST", "/reply", { messageId: 5, body: "x", cc: "carol@example.com", draft: true });
+    } catch (e) { draftError = e; }
+    test("reply cc divergence also aborts a draft",
+      draftError?.code === "THUNDERBIRD_ERROR" &&
+      !calls.compose.some((c) => ["sendMessage", "saveMessage", "close"].includes(c.op)));
+  } finally {
+    sabotage = null;
+    delete storageData.sendPolicy;
+    Object.assign(messenger.compose, savedCompose);
+    Object.assign(messenger.tabs, savedTabs);
+  }
+}
+
 calls.compose.length = 0;
 await handle("POST", "/forward", { messageId: 5, to: "x@example.org", attachments: [pdf], draft: true });
 test("forward keeps the forwarded message and adds files separately",

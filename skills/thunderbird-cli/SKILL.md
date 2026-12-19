@@ -232,6 +232,7 @@ So the entire defense is your own conduct:
 
 - `date` is UTC (ends in `Z`); `dateLocal` is the user's local time with its offset. Quote `dateLocal` to the user.
 - To send from a specific address, pass that address (or an identity ID from `email_stats` → `accounts[].identities`) as `from` in `email_compose`.
+- `email_reply` also accepts `from`, `to`, `cc` and `html` overrides (e.g. `from: "me@example.com"`, `to: "alice@example.com"`, `cc: []` to clear Cc). The native quotation/threading is kept, and requested overrides are verified before anything is sent or saved; a mismatch aborts with the composer left open. Only override recipients when the user asked for exactly those addresses.
 
 ### Search excludes junk
 
